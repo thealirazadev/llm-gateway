@@ -80,13 +80,6 @@ def record_attempt(
     )
 
 
-def _record_failure(request_id: str, route: ModelRoute, failure: ProviderFailure) -> None:
-    with session_scope() as session:
-        record_attempt(
-            session, request_id, route, failure.outcome, failure.status_code, failure.latency_ms
-        )
-
-
 # The provider rejected the gateway's own credentials: an operator problem, not the caller's.
 _CREDENTIAL_STATUSES = frozenset({401, 403})
 
@@ -110,6 +103,13 @@ def _exhaustion_error(failures: Sequence[ProviderFailure]) -> GatewayError:
     if failures and all(failure.outcome == OUTCOME_RATE_LIMITED for failure in failures):
         return upstream_rate_limited()
     return upstream_error()
+
+
+def _record_failure(request_id: str, route: ModelRoute, failure: ProviderFailure) -> None:
+    with session_scope() as session:
+        record_attempt(
+            session, request_id, route, failure.outcome, failure.status_code, failure.latency_ms
+        )
 
 
 async def run_attempts(
