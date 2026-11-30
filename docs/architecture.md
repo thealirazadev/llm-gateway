@@ -156,7 +156,10 @@ Two layers, both scoped to `(key_id, model)` so entries can never leak across te
 2. **Semantic layer.** The redacted prompt is embedded via `LGW_EMBEDDING_PROVIDER` /
    `LGW_EMBEDDING_MODEL`; the gateway scans the newest `LGW_CACHE_SCAN_LIMIT` entries for the
    key/model with pure-Python cosine similarity (no numpy; acceptable at the default bound of
-   512) and serves the best match at or above `LGW_CACHE_SIMILARITY_THRESHOLD`. No embedding
+   512) and serves the best match at or above `LGW_CACHE_SIMILARITY_THRESHOLD`. Only entries
+   with the same `context_hash` (sampling parameters and system messages, matched exactly) are
+   candidates: similarity says two questions are paraphrases, not that an answer written under
+   another output cap, stop sequence, temperature, or system instruction fits this request. No embedding
    provider configured: this layer is off, the exact layer still works.
 
 Entries hold the provider response **with placeholders intact** (never restored PII) plus token

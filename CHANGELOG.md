@@ -6,6 +6,11 @@
   documents removed.
 - Fix: a request swept for outliving its reservation TTL now still commits its actual cost to the
   budget and records it on the request row when it completes, as the architecture doc describes.
+- Fix: a semantic cache hit now requires the same sampling parameters (`max_tokens`, `stop`,
+  `temperature`, `top_p`) and system messages as the cached entry. Previously any paraphrase
+  above the similarity threshold matched, so an answer truncated by a small `max_tokens`, or
+  written under a different system instruction, could be served. Migration `0002` adds
+  `cache_entries.context_hash`; entries cached before it still serve exact matches only.
 
 ## 0.2.0 - 2026-11-09
 
