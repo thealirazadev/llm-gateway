@@ -118,7 +118,7 @@ Adapters implement one interface: `translate_request`, `parse_response`, `transl
 | `max_tokens` | Required: default `LGW_DEFAULT_MAX_OUTPUT_TOKENS` when absent | `generationConfig.maxOutputTokens` |
 | Sampling | `temperature`, `top_p`, `stop_sequences` | `generationConfig` equivalents |
 | Finish reason | `end_turn` -> `stop`, `max_tokens` -> `length` | `STOP` -> `stop`, `MAX_TOKENS` -> `length`, safety block -> `content_filter` |
-| Usage | `usage.input_tokens` / `output_tokens` | `usageMetadata.promptTokenCount` / `candidatesTokenCount` |
+| Usage | `usage.input_tokens` / `output_tokens` | `usageMetadata.promptTokenCount` / `candidatesTokenCount + thoughtsTokenCount` (thinking is billed as output; thought parts are never relayed) |
 | Streaming | `message_start` / `content_block_delta` / `message_delta` / `message_stop` -> OpenAI chunks | `streamGenerateContent?alt=sse` chunks -> OpenAI chunks |
 | Errors | `error.type` / `message` -> envelope | `error.status` / `message` -> envelope |
 
