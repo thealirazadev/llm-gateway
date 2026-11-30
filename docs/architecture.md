@@ -65,7 +65,8 @@ Admin CLI (lgw): keys / routes / prices / usage, direct DB access, no HTTP
   `stream_options: {"include_usage": true}` (the synthetic usage chunk is forwarded only if the
   client asked for it), Anthropic via `message_start` (input) and `message_delta` (output),
   Gemini via `usageMetadata` on chunks. A stream that ends without usage falls back to
-  `ceil(chars / 4)` over redacted prompt plus streamed content, flagged `tokens_estimated`.
+  the conservative estimate (docs/decisions.md, 7) over redacted prompt plus streamed content,
+  flagged `tokens_estimated`.
 - **Client disconnect** (write failure or cancelled task): close upstream immediately, commit
   usage observed so far (or the estimate), finalize with status `cut_off`. Consumed tokens are
   never refunded; the provider billed for them.
@@ -174,7 +175,7 @@ fabricate values. Only successful, non-cut-off responses are cached; entries exp
 | Malformed provider response | Failed attempt (`bad_response`), fails over; body excerpt logged (capped), never returned. |
 | Upstream error mid-stream (after first client byte) | SSE error event, stream closed, observed cost committed, row `failed`, no failover. |
 | Client disconnect mid-stream | Upstream closed, observed/estimated usage committed, row `cut_off`. |
-| Stream ends without usage | `ceil(chars/4)` estimate, `tokens_estimated = true`, cost committed from it. |
+| Stream ends without usage | Conservative estimate, `tokens_estimated = true`, cost committed from it. |
 | First request of a month (period row missing) | `INSERT OR IGNORE` then reserve; the unique index makes the concurrent race harmless. |
 | Crash between reserve and commit | Sweeper releases after TTL, row `failed(swept)`; budget frees itself without operator action. |
 | Redis down / embedding call fails | Warning logged; exact cache served from SQLite / semantic layer skipped for that request; no request ever fails because of the cache. |
