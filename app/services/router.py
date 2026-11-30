@@ -80,10 +80,6 @@ def record_attempt(
     )
 
 
-# The provider rejected the gateway's own credentials: an operator problem, not the caller's.
-_CREDENTIAL_STATUSES = frozenset({401, 403})
-
-
 def _can_failover(failure: ProviderFailure) -> bool:
     """Timeout, connect error, malformed body, 5xx, 429, and credential errors try the next route.
 
@@ -92,11 +88,7 @@ def _can_failover(failure: ProviderFailure) -> bool:
     """
     if failure.outcome != OUTCOME_HTTP_ERROR:
         return True
-    return (
-        failure.status_code is None
-        or failure.status_code >= 500
-        or failure.status_code in _CREDENTIAL_STATUSES
-    )
+    return failure.credential_error or failure.status_code is None or failure.status_code >= 500
 
 
 def _exhaustion_error(failures: Sequence[ProviderFailure]) -> GatewayError:
@@ -136,7 +128,7 @@ async def run_attempts(
                     "status_code": failure.status_code,
                 },
             )
-            if failure.status_code in _CREDENTIAL_STATUSES:
+            if failure.credential_error:
                 # Never relayed: the message can name the operator's key, and it is not the
                 # caller's fault. The caller sees a plain upstream error if no route answers.
                 logger.error(

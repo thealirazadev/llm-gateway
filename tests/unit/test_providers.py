@@ -164,6 +164,33 @@ def test_gemini_without_candidates_is_a_bad_response() -> None:
         GEMINI.parse_response({"candidates": []}, "01J2ZK", "gemini-flash")
 
 
+@pytest.mark.parametrize(
+    ("status_code", "payload", "expected"),
+    [
+        (
+            400,
+            {"error": {"status": "INVALID_ARGUMENT", "details": [{"reason": "API_KEY_INVALID"}]}},
+            True,
+        ),
+        (400, {"error": {"details": [{"reason": "API_KEY_EXPIRED"}]}}, True),
+        (403, {"error": {"status": "PERMISSION_DENIED"}}, True),
+        (400, {"error": {"status": "INVALID_ARGUMENT", "message": "bad request"}}, False),
+        (400, {"error": {"details": "not-a-list"}}, False),
+        (400, None, False),
+        (500, {"error": {"details": [{"reason": "API_KEY_INVALID"}]}}, False),
+    ],
+)
+def test_gemini_recognises_its_own_bad_key_errors(
+    status_code: int, payload: dict | None, expected: bool
+) -> None:
+    assert GEMINI.rejects_credentials(status_code, payload) is expected
+
+
+def test_anthropic_credential_errors_are_status_based() -> None:
+    assert ANTHROPIC.rejects_credentials(401, None) is True
+    assert ANTHROPIC.rejects_credentials(400, {"error": {"type": "invalid_request_error"}}) is False
+
+
 def test_gemini_error_message_is_extracted() -> None:
     payload = {"error": {"code": 400, "message": "bad request", "status": "INVALID_ARGUMENT"}}
     assert GEMINI.translate_error(400, payload) == "bad request"

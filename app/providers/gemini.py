@@ -32,6 +32,9 @@ FINISH_REASONS = {
     "PROHIBITED_CONTENT": "content_filter",
 }
 
+# ErrorInfo reasons Google attaches to a 400 when the API key itself is the problem.
+_CREDENTIAL_REASONS = frozenset({"API_KEY_INVALID", "API_KEY_EXPIRED"})
+
 
 def _text_of(candidate: dict[str, Any]) -> str:
     parts = (candidate.get("content") or {}).get("parts") or []
@@ -180,6 +183,25 @@ class GeminiProvider(Provider):
                         else None
                     ),
                 )
+
+    def rejects_credentials(self, status_code: int, payload: dict[str, Any] | None) -> bool:
+        """Gemini reports an invalid or expired API key as 400 INVALID_ARGUMENT.
+
+        The ErrorInfo detail names the reason; without this the gateway would treat its own
+        bad key as a bad request, skip failover, and relay the message to the caller.
+        """
+        if super().rejects_credentials(status_code, payload):
+            return True
+        error = (payload or {}).get("error")
+        if status_code != 400 or not isinstance(error, dict):
+            return False
+        details = error.get("details")
+        reasons = {
+            detail.get("reason")
+            for detail in (details if isinstance(details, list) else [])
+            if isinstance(detail, dict)
+        }
+        return bool(reasons & _CREDENTIAL_REASONS)
 
     def translate_error(self, status_code: int, payload: dict[str, Any] | None) -> str:
         error = (payload or {}).get("error")
