@@ -227,6 +227,7 @@ class _CacheContext:
         self.key_id = key.id
         self.body = body
         self.digest = cache.prompt_hash(body)
+        self.context = cache.context_hash(body)
         self.embedding: list[float] | None = None
 
     def _lookup(self, placeholders: dict[str, str]) -> cache.CachedAnswer | None:
@@ -236,6 +237,7 @@ class _CacheContext:
                 self.key_id,
                 self.body,
                 self.digest,
+                self.context,
                 self.embedding,
                 placeholders,
                 utcnow(),
@@ -253,7 +255,14 @@ class _CacheContext:
         try:
             with session_scope() as session:
                 cache.store(
-                    session, self.key_id, self.body, self.digest, self.embedding, answer, utcnow()
+                    session,
+                    self.key_id,
+                    self.body,
+                    self.digest,
+                    self.context,
+                    self.embedding,
+                    answer,
+                    utcnow(),
                 )
         except SQLAlchemyError as exc:
             logger.warning("cache.store_failed", extra={"reason": str(exc)})
