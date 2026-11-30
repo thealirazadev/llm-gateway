@@ -13,6 +13,7 @@ from app.models import Request as RequestRow
 from app.providers.base import StreamEvent
 from app.providers.openai import PROVIDER as OPENAI
 from app.schemas import ChatCompletionRequest
+from app.services.cost import estimate_tokens
 from app.services.streaming import stream_completion
 from tests.conftest import openai_chunk, openai_usage_chunk, sse_payloads, sse_upstream
 
@@ -199,7 +200,7 @@ async def test_upstream_death_mid_stream_ends_with_an_error_event_and_bills_the_
     assert row.status == "failed"
     assert row.error_code == "upstream_error"
     assert row.tokens_estimated is True
-    assert row.completion_tokens == 3  # ceil(len("The ticket ") / 4)
+    assert row.completion_tokens == estimate_tokens("The ticket ") == 3
     assert Decimal(row.cost_usd) > Decimal("0")
     assert attempt.outcome == "http_error"
 
@@ -272,7 +273,7 @@ async def test_a_translator_crash_mid_stream_still_finalizes_and_bills_the_reque
     assert row.status == "failed"
     assert row.error_code == "upstream_error"
     assert row.tokens_estimated is True
-    assert row.completion_tokens == 4  # ceil(len("half an answer") / 4)
+    assert row.completion_tokens == estimate_tokens("half an answer") == 5
     assert Decimal(row.cost_usd) > Decimal("0")
     assert attempt.outcome == "bad_response"
 
@@ -415,4 +416,4 @@ async def test_a_stream_without_usage_falls_back_to_an_estimate(
         row = session.scalar(select(RequestRow))
     assert row.status == "ok"
     assert row.tokens_estimated is True
-    assert row.completion_tokens == 3  # ceil(len("Hello there.") / 4)
+    assert row.completion_tokens == estimate_tokens("Hello there.") == 5

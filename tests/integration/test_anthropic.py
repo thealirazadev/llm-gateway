@@ -6,6 +6,7 @@ from sqlalchemy import select
 
 from app.db import session_scope
 from app.models import Request as RequestRow
+from app.services.cost import estimate_tokens
 from tests.conftest import sse_payloads, sse_upstream
 
 BODY = {
@@ -199,8 +200,8 @@ async def test_an_anthropic_stream_that_dies_before_message_delta_is_estimated(
     assert row.status == "failed"
     assert row.prompt_tokens == 184
     assert row.tokens_estimated is True
-    assert row.completion_tokens == 100  # ceil(len(generated) / 4)
-    assert Decimal(row.cost_usd) == Decimal("0.000234")
+    assert row.completion_tokens == estimate_tokens(generated) == 134
+    assert Decimal(row.cost_usd) == Decimal("0.000288")
 
 
 async def test_anthropic_400_surfaces_the_upstream_message(
