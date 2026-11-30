@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Fix: Gemini's 400 `INVALID_ARGUMENT` with reason `API_KEY_INVALID` (how it reports a bad or
+  expired API key) is now treated as a rejected provider credential, like a 401/403: the attempt
+  fails over and the message never reaches the caller. Previously a bad Gemini key surfaced to
+  callers as their own 400 `upstream_rejected` and stopped failover to healthy routes.
 - Docs: design decisions and their reasons collected in `docs/decisions.md`; internal planning
   documents removed.
 - Fix: a request swept for outliving its reservation TTL now still commits its actual cost to the
