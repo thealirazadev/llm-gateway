@@ -2,9 +2,15 @@
 
 SQLite is a local file, so sessions are synchronous and deliberately short-lived: open,
 do one unit of work, close. A session is never held across an upstream call or a stream.
+Async code never opens one directly: it hands the unit of work to `run_db`, which runs it on a
+worker thread so a slow query or a writer waiting on the lock cannot stall the event loop.
 """
 
-from collections.abc import Iterator
+import asyncio
+import contextvars
+import functools
+from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -79,3 +85,24 @@ def session_scope() -> Iterator[Session]:
         raise
     finally:
         session.close()
+
+
+# One worker: SQLite admits a single writer at a time, so more threads would only queue on its
+# lock inside the busy handler, which backs off with sleeps of up to 100 ms between retries.
+# Serializing the units of work here keeps them in arrival order with no lock contention.
+_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="lgw-db")
+
+
+async def run_db[**P, T](work: Callable[P, T], /, *args: P.args, **kwargs: P.kwargs) -> T:
+    """Run blocking database work on the database thread and await its result.
+
+    Every session call blocks: a write can wait up to busy_timeout (5 s) for SQLite's lock,
+    and on the event loop that wait would freeze every other request and every open stream.
+    The caller's context variables, the request id among them, are copied to the thread.
+    Once submitted, the work runs to completion even if the caller is cancelled, exactly as a
+    direct call would have, so a client that disconnects cannot drop an audit or budget write.
+    `work` must not itself call run_db: the single worker would wait on itself forever.
+    """
+    context = contextvars.copy_context()
+    call = functools.partial(context.run, work, *args, **kwargs)
+    return await asyncio.shield(asyncio.get_running_loop().run_in_executor(_executor, call))
