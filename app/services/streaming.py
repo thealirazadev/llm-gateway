@@ -18,7 +18,7 @@ from sqlalchemy import update
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.background import BackgroundTask
 
-from app.db import session_scope
+from app.db import run_db, session_scope
 from app.errors import envelope, upstream_error
 from app.logging import get_logger
 from app.models import ModelRoute
@@ -314,11 +314,12 @@ def stream_completion(
         row is finalized `cut_off` with the cost observed so far.
         """
         await _close(upstream, request_id)
-        _persist(route, request_id, body, state, started)
+        await run_db(_persist, route, request_id, body, state, started)
         if on_complete is not None and state.status == "ok":
             prompt_tokens, completion_tokens, _ = _resolve_usage(state, body)
-            on_complete(
-                CachedAnswer(state.text, state.finish_reason, prompt_tokens, completion_tokens)
+            await run_db(
+                on_complete,
+                CachedAnswer(state.text, state.finish_reason, prompt_tokens, completion_tokens),
             )
 
     return StreamingResponse(
