@@ -89,7 +89,8 @@ async def test_upstream_call_uses_the_route_provider_model_and_supported_fields(
 
     assert response.status_code == 200
     assert seen["payload"]["model"] == "gpt-4.1-mini-upstream"
-    assert seen["payload"]["max_tokens"] == 300
+    assert seen["payload"]["max_completion_tokens"] == 300
+    assert "max_tokens" not in seen["payload"]
     assert seen["payload"]["temperature"] == 0.2
     assert "stop" not in seen["payload"]
     assert seen["auth"] == "Bearer sk-test-openai"
