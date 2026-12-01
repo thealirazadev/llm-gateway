@@ -106,10 +106,18 @@ terminating chunk hangs SDK parsers, which is worse than an imprecise reason.
 
 ## 10. Synchronous SQLAlchemy with short-lived sessions
 
-Database access is synchronous SQLAlchemy called from async handlers. Sessions are scoped per
-operation and never held across an upstream call or a stream. SQLite is a local file, so the
-blocking window is microseconds, while all network I/O stays async. This avoids adding an async
-driver as a dependency.
+Database access is synchronous SQLAlchemy. Sessions are scoped per operation and never held
+across an upstream call or a stream. Async code never runs them itself: it awaits `run_db`
+(`app/db.py`), which hands the unit of work to one dedicated worker thread. A local SQLite call is
+usually fast, but a commit waits on fsync, a semantic cache lookup scores embeddings in Python,
+and a writer can wait up to `busy_timeout` (5 s) for the lock while the admin CLI or another
+process writes. Run on the event loop, any of those froze every request and open stream in the
+process. A single worker matches SQLite's single writer: units of work run in arrival order with
+no lock contention, so concurrent reservations stay as strictly ordered as they were on the loop,
+without the busy handler's sleep-and-retry latency that a wider pool runs into. Each admission
+(route lookup, audit row, budget hold) and each settlement is one unit of work, so a request
+cancelled while it waits cannot leave half of it behind. This avoids adding an async driver as a
+dependency.
 
 ## 11. Redaction runs first, and the cache never holds PII
 

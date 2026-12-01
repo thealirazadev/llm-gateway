@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.auth import require_key
 from app.config import get_settings
-from app.db import session_scope
+from app.db import run_db, session_scope
 from app.errors import (
     GatewayError,
     budget_exceeded,
@@ -220,6 +220,36 @@ def _commit_success(
     return cost
 
 
+def _record_success(
+    request_id: str, route: ModelRoute, result: ProviderResult, latency_ms: int
+) -> Decimal:
+    """Write the winning attempt and commit its cost together, so neither lands alone."""
+    _record_attempt(request_id, route, OUTCOME_OK, 200, result.latency_ms)
+    return _commit_success(request_id, route, result, latency_ms)
+
+
+def _open_request(
+    request_id: str, key: VirtualKey, body: ChatCompletionRequest, redactions: int
+) -> list[ModelRoute]:
+    """Resolve routes, write the audit row, and hold the budget as one unit of work.
+
+    It runs in a single worker-thread hop: a request cancelled while it waits can never leave
+    an in_flight row behind without the hold (or the failure) that should follow it.
+    """
+    routes = resolve_routes(body.model)
+    try:
+        _create_request_row(request_id, key, body, redactions)
+    except SQLAlchemyError as exc:
+        logger.error("audit.create_failed", extra={"reason": str(exc)})
+        raise server_error() from exc
+    try:
+        _hold_budget(request_id, key, body, routes)
+    except GatewayError as error:
+        _finalize(request_id, {"status": "failed", "error_code": error.code, "latency_ms": 0})
+        raise
+    return routes
+
+
 class _CacheContext:
     """The cache inputs for one opted-in request: its prompt hash and, once needed, embedding."""
 
@@ -244,11 +274,11 @@ class _CacheContext:
             )
 
     async def find(self, placeholders: dict[str, str]) -> cache.CachedAnswer | None:
-        hit = self._lookup(placeholders)
+        hit = await run_db(self._lookup, placeholders)
         if hit is None:
             self.embedding = await cache.embed(get_client(), prompt_text(self.body))
             if self.embedding is not None:
-                hit = self._lookup(placeholders)
+                hit = await run_db(self._lookup, placeholders)
         return hit
 
     def save(self, answer: cache.CachedAnswer) -> None:
@@ -268,7 +298,7 @@ class _CacheContext:
             logger.warning("cache.store_failed", extra={"reason": str(exc)})
 
 
-def _serve_hit(
+async def _serve_hit(
     request_id: str,
     body: ChatCompletionRequest,
     hit: cache.CachedAnswer,
@@ -276,7 +306,8 @@ def _serve_hit(
     started: float,
 ) -> Response:
     """Answer from the cache: zero cost, no upstream call, reservation released."""
-    _finalize(
+    await run_db(
+        _finalize,
         request_id,
         {
             "status": "ok",
@@ -347,19 +378,7 @@ async def chat_completions(
 ) -> Response:
     body, redactor = _redact(await _parse_request(request))
     request_id: str = request.state.request_id
-    routes = resolve_routes(body.model)
-
-    try:
-        _create_request_row(request_id, key, body, redactor.count)
-    except SQLAlchemyError as exc:
-        logger.error("audit.create_failed", extra={"reason": str(exc)})
-        raise server_error() from exc
-
-    try:
-        _hold_budget(request_id, key, body, routes)
-    except GatewayError as error:
-        _finalize(request_id, {"status": "failed", "error_code": error.code, "latency_ms": 0})
-        raise
+    routes = await run_db(_open_request, request_id, key, body, redactor.count)
 
     cache_state = "miss" if key.cache_enabled else "off"
     started = time.perf_counter()
@@ -371,7 +390,7 @@ async def chat_completions(
             logger.warning("cache.lookup_failed", extra={"reason": str(exc)})
             hit = None
         if hit is not None:
-            return _serve_hit(request_id, body, hit, redactor.placeholders, started)
+            return await _serve_hit(request_id, body, hit, redactor.placeholders, started)
 
     if body.stream:
 
@@ -393,7 +412,8 @@ async def chat_completions(
             route, response = await run_attempts(routes, request_id, stream_action)
             return response
         except GatewayError as error:
-            _finalize(
+            await run_db(
+                _finalize,
                 request_id,
                 {
                     "status": "failed",
@@ -409,7 +429,8 @@ async def chat_completions(
     try:
         route, result = await run_attempts(routes, request_id, call_action)
     except GatewayError as error:
-        _finalize(
+        await run_db(
+            _finalize,
             request_id,
             {
                 "status": "failed",
@@ -420,17 +441,17 @@ async def chat_completions(
         raise
 
     latency_ms = int((time.perf_counter() - started) * 1000)
-    _record_attempt(request_id, route, OUTCOME_OK, 200, result.latency_ms)
-    cost = _commit_success(request_id, route, result, latency_ms)
+    cost = await run_db(_record_success, request_id, route, result, latency_ms)
     if cached is not None and result.response.choices:
         choice = result.response.choices[0]
-        cached.save(
+        await run_db(
+            cached.save,
             cache.CachedAnswer(
                 choice.message.content or "",
                 choice.finish_reason,
                 result.prompt_tokens,
                 result.completion_tokens,
-            )
+            ),
         )
     logger.info(
         "request.completed",
