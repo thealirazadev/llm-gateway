@@ -7,6 +7,10 @@
   above the similarity threshold matched, so an answer truncated by a small `max_tokens`, or
   written under a different system instruction, could be served. Migration `0002` adds
   `cache_entries.context_hash`; entries cached before it still serve exact matches only.
+- Fix: Gemini's 400 `INVALID_ARGUMENT` with reason `API_KEY_INVALID` (how it reports a bad or
+  expired API key) is now treated as a rejected provider credential, like a 401/403: the attempt
+  fails over and the message never reaches the caller. Previously a bad Gemini key surfaced to
+  callers as their own 400 `upstream_rejected` and stopped failover to healthy routes.
 - Docs: design decisions and their reasons collected in `docs/decisions.md`; internal planning
   documents removed.
 - Fix: OpenAI calls now always carry an output cap (`max_completion_tokens`, the client's

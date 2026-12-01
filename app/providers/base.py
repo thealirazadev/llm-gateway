@@ -30,6 +30,8 @@ OUTCOME_TIMEOUT = "timeout"
 OUTCOME_CONNECT_ERROR = "connect_error"
 OUTCOME_BAD_RESPONSE = "bad_response"
 
+CREDENTIAL_STATUSES = frozenset({401, 403})
+
 _client: httpx.AsyncClient | None = None
 
 
@@ -61,12 +63,16 @@ class ProviderFailure(Exception):
         message: str,
         status_code: int | None = None,
         latency_ms: int | None = None,
+        credential_error: bool = False,
     ) -> None:
         super().__init__(message)
         self.outcome = outcome
         self.message = message
         self.status_code = status_code
         self.latency_ms = latency_ms
+        # The provider rejected the gateway's own credentials: an operator problem, never the
+        # caller's, so the attempt fails over and its message is never relayed.
+        self.credential_error = credential_error
 
 
 @dataclass(frozen=True)
@@ -126,6 +132,30 @@ class Provider(ABC):
     def translate_error(self, status_code: int, payload: dict[str, Any] | None) -> str:
         """Extract a client-safe message from an upstream error body."""
 
+    def rejects_credentials(self, status_code: int, payload: dict[str, Any] | None) -> bool:
+        """Whether an error response means the provider refused the gateway's API key.
+
+        401 and 403 by default; adapters whose provider reports a bad key under another
+        status extend this.
+        """
+        return status_code in CREDENTIAL_STATUSES
+
+
+def _http_failure(
+    provider: Provider,
+    status_code: int,
+    payload: dict[str, Any] | None,
+    latency_ms: int,
+) -> ProviderFailure:
+    """Classify one upstream error response, the same way for calls and streams."""
+    return ProviderFailure(
+        OUTCOME_RATE_LIMITED if status_code == 429 else OUTCOME_HTTP_ERROR,
+        provider.translate_error(status_code, payload),
+        status_code=status_code,
+        latency_ms=latency_ms,
+        credential_error=provider.rejects_credentials(status_code, payload),
+    )
+
 
 async def sse_data(lines: AsyncIterator[str]) -> AsyncIterator[str]:
     """Yield the payload of every SSE `data:` line; no other field carries content we need."""
@@ -180,13 +210,7 @@ async def call_provider(
                 "excerpt": response.text[:UPSTREAM_EXCERPT_CHARS],
             },
         )
-        outcome = OUTCOME_RATE_LIMITED if response.status_code == 429 else OUTCOME_HTTP_ERROR
-        raise ProviderFailure(
-            outcome,
-            provider.translate_error(response.status_code, payload),
-            status_code=response.status_code,
-            latency_ms=latency_ms,
-        )
+        raise _http_failure(provider, response.status_code, payload, latency_ms)
 
     payload = _json_or_none(response)
     if payload is None:
@@ -261,11 +285,9 @@ async def open_stream(
         payload = json.loads(raw)
     except ValueError:
         payload = None
-    raise ProviderFailure(
-        OUTCOME_RATE_LIMITED if response.status_code == 429 else OUTCOME_HTTP_ERROR,
-        provider.translate_error(
-            response.status_code, payload if isinstance(payload, dict) else None
-        ),
-        status_code=response.status_code,
-        latency_ms=latency_ms,
+    raise _http_failure(
+        provider,
+        response.status_code,
+        payload if isinstance(payload, dict) else None,
+        latency_ms,
     )

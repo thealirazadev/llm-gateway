@@ -8,7 +8,7 @@ from sqlalchemy import select
 from app.db import session_scope
 from app.models import Attempt
 from app.models import Request as RequestRow
-from tests.conftest import openai_response
+from tests.conftest import openai_chunk, openai_response, openai_usage_chunk, sse_upstream
 
 BODY = {"model": "chat", "messages": [{"role": "user", "content": "hi"}]}
 
@@ -112,3 +112,70 @@ async def test_a_rejected_provider_key_is_never_relayed_to_the_caller(
     assert response.status_code == 502
     assert response.json()["error"]["code"] == "upstream_error"
     assert "sk-" not in response.text
+
+
+GEMINI_BAD_KEY = {
+    "error": {
+        "code": 400,
+        "message": "API key not valid. Please pass a valid API key.",
+        "status": "INVALID_ARGUMENT",
+        "details": [
+            {
+                "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+                "reason": "API_KEY_INVALID",
+                "domain": "googleapis.com",
+            }
+        ],
+    }
+}
+
+
+@pytest.mark.parametrize("stream", [False, True], ids=["call", "stream"])
+async def test_a_gemini_bad_key_400_fails_over_and_is_never_relayed(
+    client: httpx.AsyncClient, api_key: str, seed_route, seed_price, upstream, stream: bool
+) -> None:
+    """Gemini reports the gateway's own invalid key as 400, not 401; it is still not a bad
+    request from the caller, so it must fail over like any other credential rejection."""
+    seed_route(model="chat", provider="gemini", provider_model="gemini-2.0-flash", position=1)
+    seed_route(model="chat", provider_model="backup", position=2)
+    seed_price(provider="gemini", provider_model="gemini-2.0-flash")
+    seed_price(provider_model="backup")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if "generativelanguage" in request.url.host:
+            return httpx.Response(400, json=GEMINI_BAD_KEY)
+        if stream:
+            return sse_upstream(
+                openai_chunk({"role": "assistant", "content": "Hi"}), openai_usage_chunk()
+            )(request)
+        return httpx.Response(200, json=openai_response())
+
+    upstream(handler)
+
+    response = await client.post(
+        "/v1/chat/completions", headers=auth(api_key), json=dict(BODY, stream=stream)
+    )
+
+    assert response.status_code == 200
+    assert "API key" not in response.text
+    assert response.headers["X-LGW-Provider"] == "openai"
+    if stream:
+        assert '"content":"Hi"' in response.text
+        assert response.text.rstrip().endswith("data: [DONE]")
+    with session_scope() as session:
+        attempts = list(session.scalars(select(Attempt).order_by(Attempt.position)))
+    assert [(a.provider, a.status_code) for a in attempts] == [("gemini", 400), ("openai", 200)]
+
+
+async def test_a_gemini_bad_key_on_the_only_route_is_a_plain_upstream_error(
+    client: httpx.AsyncClient, api_key: str, seed_route, seed_price, upstream
+) -> None:
+    seed_route(model="chat", provider="gemini", provider_model="gemini-2.0-flash")
+    seed_price(provider="gemini", provider_model="gemini-2.0-flash")
+    upstream(lambda request: httpx.Response(400, json=GEMINI_BAD_KEY))
+
+    response = await client.post("/v1/chat/completions", headers=auth(api_key), json=BODY)
+
+    assert response.status_code == 502
+    assert response.json()["error"]["code"] == "upstream_error"
+    assert "API key" not in response.text
