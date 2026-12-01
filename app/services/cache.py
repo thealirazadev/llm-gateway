@@ -9,6 +9,7 @@ import json
 import math
 import re
 from array import array
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
@@ -87,12 +88,36 @@ def _unpack(blob: bytes) -> list[float]:
     return values.tolist()
 
 
+def _norm(vector: list[float]) -> float:
+    return math.sqrt(math.sumprod(vector, vector))
+
+
 def cosine(a: list[float], b: list[float]) -> float:
     if len(a) != len(b):
         return 0.0
-    dot = sum(x * y for x, y in zip(a, b, strict=True))
-    norm = math.sqrt(sum(x * x for x in a)) * math.sqrt(sum(y * y for y in b))
-    return dot / norm if norm else 0.0
+    norm = _norm(a) * _norm(b)
+    return math.sumprod(a, b) / norm if norm else 0.0
+
+
+def _nearest(
+    query: list[float], candidates: Iterable[CacheEntry], threshold: float
+) -> CacheEntry | None:
+    """The candidate most similar to `query`, if any scores at least `threshold`.
+
+    Scores exactly what `cosine` would, but runs once per request over up to
+    `lgw_cache_scan_limit` stored vectors, so the query's norm is computed once rather than per
+    candidate and the products are summed in C by `math.sumprod` instead of a generator. On a
+    tie the later candidate wins; the scan runs newest first, so that is the older entry.
+    """
+    query_norm = _norm(query)
+    best, best_score = None, threshold
+    for candidate in candidates:
+        vector = _unpack(candidate.embedding or b"")
+        norm = query_norm * _norm(vector) if len(vector) == len(query) else 0.0
+        score = math.sumprod(query, vector) / norm if norm else 0.0
+        if score >= best_score:
+            best, best_score = candidate, score
+    return best
 
 
 def _answer(entry: CacheEntry) -> CachedAnswer:
@@ -137,12 +162,7 @@ def lookup(
             .order_by(CacheEntry.created_at.desc())
             .limit(settings.lgw_cache_scan_limit)
         )
-        best, best_score = None, settings.lgw_cache_similarity_threshold
-        for candidate in candidates:
-            score = cosine(embedding, _unpack(candidate.embedding or b""))
-            if score >= best_score:
-                best, best_score = candidate, score
-        entry = best
+        entry = _nearest(embedding, candidates, settings.lgw_cache_similarity_threshold)
     if entry is None or not _usable(entry, placeholders):
         return None
     session.execute(
