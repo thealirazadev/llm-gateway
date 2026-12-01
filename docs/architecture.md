@@ -176,7 +176,7 @@ fabricate values. Only successful, non-cut-off responses are cached; entries exp
 | Failure | Handling |
 |---|---|
 | Provider timeout / connect / 5xx / 429 | Attempt recorded, failover to next route; exhausted -> 502 `upstream_error` (or 429 when all attempts were 429); reservation released. |
-| Provider non-429 4xx | No failover; translated envelope with upstream status; reservation released. |
+| Provider non-429 4xx | No failover; translated envelope with upstream status; reservation released. Exception: a rejected provider key (401/403, or Gemini's 400 `API_KEY_INVALID`) fails over and is never relayed. |
 | Malformed provider response | Failed attempt (`bad_response`), fails over; body excerpt logged (capped), never returned. |
 | Upstream error mid-stream (after first client byte) | SSE error event, stream closed, observed cost committed, row `failed`, no failover. |
 | Client disconnect mid-stream | Upstream closed, observed/estimated usage committed, row `cut_off`. |
