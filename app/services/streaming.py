@@ -9,7 +9,7 @@ of tokens actually generated is recorded whether the stream completes or dies up
 import json
 import time
 from collections.abc import AsyncIterator, Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
 
 import httpx
@@ -116,9 +116,16 @@ class _StreamState:
     error_code: str | None = None
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
-    text: str = ""
+    # Deltas are collected and joined on read: `text += delta` on an attribute copies the whole
+    # string every time, which turns a long stream quadratic.
+    parts: list[str] = field(default_factory=list)
     ttfb_ms: int | None = None
     finish_reason: str | None = None
+
+    @property
+    def text(self) -> str:
+        """Everything the upstream has generated so far."""
+        return "".join(self.parts)
 
 
 def _resolve_usage(state: _StreamState, body: ChatCompletionRequest) -> tuple[int, int, bool]:
@@ -249,7 +256,7 @@ def stream_completion(
                 if event.role is not None:
                     yield delta_frame(ChunkDelta(role=event.role))
                 if event.content:
-                    state.text += event.content
+                    state.parts.append(event.content)
                     released = buffer.push(event.content)
                     if released:
                         yield delta_frame(ChunkDelta(content=released))
