@@ -9,7 +9,7 @@ of tokens actually generated is recorded whether the stream completes or dies up
 import json
 import time
 from collections.abc import AsyncIterator, Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
 
 import httpx
@@ -18,7 +18,7 @@ from sqlalchemy import update
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.background import BackgroundTask
 
-from app.db import session_scope
+from app.db import run_db, session_scope
 from app.errors import envelope, upstream_error
 from app.logging import get_logger
 from app.models import ModelRoute
@@ -39,11 +39,15 @@ from app.schemas import (
     ChunkDelta,
     Usage,
     chunk_json,
-    prompt_text,
 )
 from app.services.budget import finalizable_request, settle_request
 from app.services.cache import CachedAnswer
-from app.services.cost import compute_cost, estimate_tokens, resolve_price
+from app.services.cost import (
+    compute_cost,
+    estimate_prompt_tokens,
+    estimate_tokens,
+    resolve_price,
+)
 from app.services.router import record_attempt
 
 logger = get_logger(__name__)
@@ -112,9 +116,16 @@ class _StreamState:
     error_code: str | None = None
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
-    text: str = ""
+    # Deltas are collected and joined on read: `text += delta` on an attribute copies the whole
+    # string every time, which turns a long stream quadratic.
+    parts: list[str] = field(default_factory=list)
     ttfb_ms: int | None = None
     finish_reason: str | None = None
+
+    @property
+    def text(self) -> str:
+        """Everything the upstream has generated so far."""
+        return "".join(self.parts)
 
 
 def _resolve_usage(state: _StreamState, body: ChatCompletionRequest) -> tuple[int, int, bool]:
@@ -123,7 +134,7 @@ def _resolve_usage(state: _StreamState, body: ChatCompletionRequest) -> tuple[in
     prompt_tokens = (
         state.prompt_tokens
         if state.prompt_tokens is not None
-        else estimate_tokens(prompt_text(body))
+        else estimate_prompt_tokens(message.content for message in body.messages)
     )
     completion_tokens = (
         state.completion_tokens
@@ -245,7 +256,7 @@ def stream_completion(
                 if event.role is not None:
                     yield delta_frame(ChunkDelta(role=event.role))
                 if event.content:
-                    state.text += event.content
+                    state.parts.append(event.content)
                     released = buffer.push(event.content)
                     if released:
                         yield delta_frame(ChunkDelta(content=released))
@@ -314,11 +325,12 @@ def stream_completion(
         row is finalized `cut_off` with the cost observed so far.
         """
         await _close(upstream, request_id)
-        _persist(route, request_id, body, state, started)
+        await run_db(_persist, route, request_id, body, state, started)
         if on_complete is not None and state.status == "ok":
             prompt_tokens, completion_tokens, _ = _resolve_usage(state, body)
-            on_complete(
-                CachedAnswer(state.text, state.finish_reason, prompt_tokens, completion_tokens)
+            await run_db(
+                on_complete,
+                CachedAnswer(state.text, state.finish_reason, prompt_tokens, completion_tokens),
             )
 
     return StreamingResponse(

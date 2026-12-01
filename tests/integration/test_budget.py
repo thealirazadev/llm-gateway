@@ -1,4 +1,5 @@
 import asyncio
+import json
 from datetime import timedelta
 from decimal import Decimal
 
@@ -228,6 +229,30 @@ async def test_a_stream_swept_mid_flight_still_commits_its_cost(
         assert session.scalar(select(RequestRow.status)) == "ok"
 
 
+async def test_the_hold_does_not_undercount_a_non_latin_prompt(
+    client: httpx.AsyncClient, budget_key, seed_route, seed_price, upstream
+) -> None:
+    """300 CJK characters can cost about 900 tokens; a chars/4 estimate held only 75.
+
+    At $1000 per million input tokens that held $0.08 against a $0.50 budget and let a
+    request worth up to $0.90 through. The hold must cover the prompt's worst case.
+    """
+    seed_route()
+    seed_price(input_usd="1000", output_usd="0")
+    calls = []
+    upstream(lambda request: calls.append(request) or httpx.Response(200, json=openai_response()))
+    body = dict(BODY, messages=[{"role": "user", "content": "数据" * 150}])
+
+    response = await client.post(
+        "/v1/chat/completions", headers=auth(budget_key("0.50")), json=body
+    )
+
+    assert response.status_code == 429
+    assert response.json()["error"]["code"] == "insufficient_quota"
+    assert calls == []
+    assert Decimal(period().reserved_usd) == 0
+
+
 async def test_sweeper_releases_a_hold_that_was_never_settled(budget_key, db) -> None:
     budget_key("5.00")
     with session_scope() as session:
@@ -262,3 +287,26 @@ async def test_sweeper_releases_a_hold_that_was_never_settled(budget_key, db) ->
     with session_scope() as session:
         request = session.scalar(select(RequestRow))
     assert (request.status, request.error_code) == ("failed", "swept")
+
+
+async def test_request_without_max_tokens_is_capped_upstream_at_what_it_held(
+    client: httpx.AsyncClient, budget_key, priced_route, upstream
+) -> None:
+    """The hold covers LGW_DEFAULT_MAX_OUTPUT_TOKENS, so the upstream call must be capped there."""
+    seen: dict = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["payload"] = json.loads(request.content)
+        with session_scope() as session:
+            seen["held"] = session.scalar(select(Reservation.amount_usd))
+        return httpx.Response(200, json=openai_response(completion_tokens=10))
+
+    upstream(handler)
+    body = {key: value for key, value in BODY.items() if key != "max_tokens"}
+
+    response = await client.post("/v1/chat/completions", headers=auth(budget_key("5")), json=body)
+
+    assert response.status_code == 200
+    # 1024 default output tokens at $1000 per million.
+    assert Decimal(seen["held"]) == Decimal("1.024")
+    assert seen["payload"]["max_completion_tokens"] == 1024

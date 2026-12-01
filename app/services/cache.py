@@ -9,8 +9,10 @@ import json
 import math
 import re
 from array import array
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from typing import Any
 
 import httpx
 from sqlalchemy import delete, select, update
@@ -35,18 +37,45 @@ class CachedAnswer:
     completion_tokens: int
 
 
-def prompt_hash(body: ChatCompletionRequest) -> str:
-    """SHA-256 over the redacted messages, model, and every sampling parameter."""
-    canonical = {
-        "model": body.model,
-        "messages": [{"role": m.role, "content": m.content} for m in body.messages],
+def _digest(canonical: dict[str, Any]) -> str:
+    raw = json.dumps(canonical, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
+def _sampling(body: ChatCompletionRequest) -> dict[str, Any]:
+    return {
         "temperature": body.temperature,
         "top_p": body.top_p,
         "max_tokens": body.max_tokens,
         "stop": body.stop,
     }
-    raw = json.dumps(canonical, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-    return hashlib.sha256(raw.encode()).hexdigest()
+
+
+def prompt_hash(body: ChatCompletionRequest) -> str:
+    """SHA-256 over the redacted messages, model, and every sampling parameter."""
+    return _digest(
+        {
+            "model": body.model,
+            "messages": [{"role": m.role, "content": m.content} for m in body.messages],
+            **_sampling(body),
+        }
+    )
+
+
+def context_hash(body: ChatCompletionRequest) -> str:
+    """SHA-256 over what a semantic hit must share exactly: sampling and system messages.
+
+    Embedding similarity decides whether two questions are paraphrases, not whether their
+    answers are interchangeable. An answer generated under another output cap, stop sequence,
+    temperature, or system instruction (a different persona or answer language, say) would be
+    served as if the current request had produced it, so these must match exactly.
+    """
+    return _digest(
+        {
+            "system": [m.content for m in body.messages if m.role == "system"],
+            **_sampling(body),
+        }
+    )
 
 
 def _pack(vector: list[float]) -> bytes:
@@ -59,12 +88,36 @@ def _unpack(blob: bytes) -> list[float]:
     return values.tolist()
 
 
+def _norm(vector: list[float]) -> float:
+    return math.sqrt(math.sumprod(vector, vector))
+
+
 def cosine(a: list[float], b: list[float]) -> float:
     if len(a) != len(b):
         return 0.0
-    dot = sum(x * y for x, y in zip(a, b, strict=True))
-    norm = math.sqrt(sum(x * x for x in a)) * math.sqrt(sum(y * y for y in b))
-    return dot / norm if norm else 0.0
+    norm = _norm(a) * _norm(b)
+    return math.sumprod(a, b) / norm if norm else 0.0
+
+
+def _nearest(
+    query: list[float], candidates: Iterable[CacheEntry], threshold: float
+) -> CacheEntry | None:
+    """The candidate most similar to `query`, if any scores at least `threshold`.
+
+    Scores exactly what `cosine` would, but runs once per request over up to
+    `lgw_cache_scan_limit` stored vectors, so the query's norm is computed once rather than per
+    candidate and the products are summed in C by `math.sumprod` instead of a generator. On a
+    tie the later candidate wins; the scan runs newest first, so that is the older entry.
+    """
+    query_norm = _norm(query)
+    best, best_score = None, threshold
+    for candidate in candidates:
+        vector = _unpack(candidate.embedding or b"")
+        norm = query_norm * _norm(vector) if len(vector) == len(query) else 0.0
+        score = math.sumprod(query, vector) / norm if norm else 0.0
+        if score >= best_score:
+            best, best_score = candidate, score
+    return best
 
 
 def _answer(entry: CacheEntry) -> CachedAnswer:
@@ -85,6 +138,7 @@ def lookup(
     key_id: int,
     body: ChatCompletionRequest,
     digest: str,
+    context: str,
     embedding: list[float] | None,
     placeholders: dict[str, str],
     now: datetime,
@@ -99,16 +153,16 @@ def lookup(
         settings = get_settings()
         candidates = session.scalars(
             select(CacheEntry)
-            .where(*scope, CacheEntry.embedding.is_not(None), CacheEntry.expires_at > now)
+            .where(
+                *scope,
+                CacheEntry.context_hash == context,
+                CacheEntry.embedding.is_not(None),
+                CacheEntry.expires_at > now,
+            )
             .order_by(CacheEntry.created_at.desc())
             .limit(settings.lgw_cache_scan_limit)
         )
-        best, best_score = None, settings.lgw_cache_similarity_threshold
-        for candidate in candidates:
-            score = cosine(embedding, _unpack(candidate.embedding or b""))
-            if score >= best_score:
-                best, best_score = candidate, score
-        entry = best
+        entry = _nearest(embedding, candidates, settings.lgw_cache_similarity_threshold)
     if entry is None or not _usable(entry, placeholders):
         return None
     session.execute(
@@ -124,6 +178,7 @@ def store(
     key_id: int,
     body: ChatCompletionRequest,
     digest: str,
+    context: str,
     embedding: list[float] | None,
     answer: CachedAnswer,
     now: datetime,
@@ -141,6 +196,7 @@ def store(
             key_id=key_id,
             model=body.model,
             prompt_hash=digest,
+            context_hash=context,
             embedding=_pack(embedding) if embedding is not None else None,
             response_json=json.dumps(
                 {"content": answer.content, "finish_reason": answer.finish_reason}

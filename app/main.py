@@ -9,7 +9,7 @@ from fastapi.responses import Response
 from sqlalchemy import select
 
 from app.config import PROVIDER_KEY_FIELDS, provider_api_key
-from app.db import session_scope
+from app.db import run_db, session_scope
 from app.errors import REQUEST_ID_HEADER, register_exception_handlers
 from app.logging import configure_logging, get_logger, new_request_id, request_id_var
 from app.models import ModelRoute, utcnow
@@ -73,17 +73,21 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         await sweeper
 
 
+def _evict_cache() -> None:
+    with session_scope() as session:
+        evict(session, utcnow())
+
+
 async def _sweep_forever() -> None:
     """Free holds left by requests that never settled, and prune expired or excess cache rows."""
     while True:
         await asyncio.sleep(SWEEP_INTERVAL_SECONDS)
         try:
-            sweep_stale_reservations()
+            await run_db(sweep_stale_reservations)
         except Exception:  # a transient database error must not stop future sweeps
             logger.exception("budget.sweep_failed")
         try:
-            with session_scope() as session:
-                evict(session, utcnow())
+            await run_db(_evict_cache)
         except Exception:
             logger.exception("cache.evict_failed")
 

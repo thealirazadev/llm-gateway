@@ -12,7 +12,7 @@ from typing import TypeVar
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.db import session_scope
+from app.db import run_db, session_scope
 from app.errors import (
     GatewayError,
     model_not_found,
@@ -97,6 +97,13 @@ def _exhaustion_error(failures: Sequence[ProviderFailure]) -> GatewayError:
     return upstream_error()
 
 
+def _record_failure(request_id: str, route: ModelRoute, failure: ProviderFailure) -> None:
+    with session_scope() as session:
+        record_attempt(
+            session, request_id, route, failure.outcome, failure.status_code, failure.latency_ms
+        )
+
+
 async def run_attempts(
     routes: Sequence[ModelRoute],
     request_id: str,
@@ -108,15 +115,7 @@ async def run_attempts(
         try:
             value = await action(PROVIDERS[route.provider], route)
         except ProviderFailure as failure:
-            with session_scope() as session:
-                record_attempt(
-                    session,
-                    request_id,
-                    route,
-                    failure.outcome,
-                    failure.status_code,
-                    failure.latency_ms,
-                )
+            await run_db(_record_failure, request_id, route, failure)
             logger.warning(
                 "failover.attempt_failed",
                 extra={

@@ -2,14 +2,27 @@
 
 ## Unreleased
 
+- Fix: a semantic cache hit now requires the same sampling parameters (`max_tokens`, `stop`,
+  `temperature`, `top_p`) and system messages as the cached entry. Previously any paraphrase
+  above the similarity threshold matched, so an answer truncated by a small `max_tokens`, or
+  written under a different system instruction, could be served. Migration `0002` adds
+  `cache_entries.context_hash`; entries cached before it still serve exact matches only.
 - Fix: Gemini's 400 `INVALID_ARGUMENT` with reason `API_KEY_INVALID` (how it reports a bad or
   expired API key) is now treated as a rejected provider credential, like a 401/403: the attempt
   fails over and the message never reaches the caller. Previously a bad Gemini key surfaced to
   callers as their own 400 `upstream_rejected` and stopped failover to healthy routes.
 - Docs: design decisions and their reasons collected in `docs/decisions.md`; internal planning
   documents removed.
+- Fix: OpenAI calls now always carry an output cap (`max_completion_tokens`, the client's
+  `max_tokens` or `LGW_DEFAULT_MAX_OUTPUT_TOKENS`). Previously a request without `max_tokens` was
+  sent uncapped while its budget hold assumed the default cap, so one long completion could
+  overshoot the reservation by an order of magnitude. Reasoning models that reject the legacy
+  `max_tokens` field now accept the client's limit too.
 - Fix: a request swept for outliving its reservation TTL now still commits its actual cost to the
   budget and records it on the request row when it completes, as the architecture doc describes.
+- Fix: Gemini thinking tokens (`thoughtsTokenCount`) are now counted as completion tokens, streamed
+  or not. Thinking models bill them at the output rate, so requests to them were under-costed,
+  often by most of their price. Thought-summary parts are dropped from the answer text.
 
 ## 0.2.0 - 2026-11-09
 

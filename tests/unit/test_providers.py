@@ -4,6 +4,7 @@ import pytest
 
 from app.providers.anthropic import PROVIDER as ANTHROPIC
 from app.providers.gemini import PROVIDER as GEMINI
+from app.providers.openai import PROVIDER as OPENAI
 from app.schemas import ChatCompletionRequest
 
 REQUEST = ChatCompletionRequest.model_validate(
@@ -30,6 +31,24 @@ ANTHROPIC_RESPONSE = {
     "stop_reason": "end_turn",
     "usage": {"input_tokens": 184, "output_tokens": 96},
 }
+
+
+def test_openai_caps_output_at_the_default_when_the_client_sends_none() -> None:
+    """The budget hold assumes this cap; an uncapped call could outspend its reservation."""
+    call = OPENAI.build_call(REQUEST, "gpt-4.1-mini")
+
+    assert call.payload["max_completion_tokens"] == 1024
+    assert "max_tokens" not in call.payload
+    assert call.payload["stop"] == "END"
+
+
+def test_openai_client_max_tokens_wins_and_survives_the_stream_call() -> None:
+    body = REQUEST.model_copy(update={"max_tokens": 300})
+
+    assert OPENAI.build_call(body, "gpt-4.1-mini").payload["max_completion_tokens"] == 300
+    stream = OPENAI.build_stream_call(body, "gpt-4.1-mini").payload
+    assert stream["max_completion_tokens"] == 300
+    assert stream["stream"] is True
 
 
 def test_anthropic_hoists_system_and_requires_max_tokens() -> None:
@@ -157,6 +176,30 @@ def test_gemini_finish_reasons_map_to_openai_values(reason: str, expected: str) 
     assert (
         GEMINI.parse_response(payload, "01J2ZK", "g").response.choices[0].finish_reason == expected
     )
+
+
+def test_gemini_thoughts_count_as_output_and_never_reach_the_answer() -> None:
+    candidate = {
+        "content": {
+            "parts": [{"text": "Reasoning...", "thought": True}, {"text": "Hello there."}],
+            "role": "model",
+        },
+        "finishReason": "STOP",
+    }
+    payload = {
+        "candidates": [candidate],
+        "usageMetadata": {
+            "promptTokenCount": 184,
+            "candidatesTokenCount": 96,
+            "thoughtsTokenCount": 400,
+        },
+    }
+
+    result = GEMINI.parse_response(payload, "01J2ZK", "gemini-pro")
+
+    assert result.response.choices[0].message.content == "Hello there."
+    assert result.completion_tokens == 496
+    assert result.response.usage.total_tokens == 680
 
 
 def test_gemini_without_candidates_is_a_bad_response() -> None:

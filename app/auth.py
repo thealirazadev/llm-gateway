@@ -12,7 +12,7 @@ from fastapi import Header
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.db import session_scope
+from app.db import run_db, session_scope
 from app.errors import invalid_api_key, server_error
 from app.logging import get_logger
 from app.models import VirtualKey
@@ -43,6 +43,11 @@ def _parse_bearer(header_value: str | None) -> str | None:
     return token.strip()
 
 
+def _find_key(key_hash: str) -> VirtualKey | None:
+    with session_scope() as session:
+        return session.scalar(select(VirtualKey).where(VirtualKey.key_hash == key_hash))
+
+
 async def require_key(
     authorization: Annotated[str | None, Header()] = None,
 ) -> VirtualKey:
@@ -52,8 +57,7 @@ async def require_key(
         raise invalid_api_key("Missing or malformed Authorization header.")
 
     try:
-        with session_scope() as session:
-            key = session.scalar(select(VirtualKey).where(VirtualKey.key_hash == hash_key(token)))
+        key = await run_db(_find_key, hash_key(token))
     except SQLAlchemyError as exc:
         logger.error("auth.error", extra={"reason": str(exc)})
         raise server_error() from exc

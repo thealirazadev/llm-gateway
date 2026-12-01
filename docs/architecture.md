@@ -38,7 +38,9 @@ Admin CLI (lgw): keys / routes / prices / usage, direct DB access, no HTTP
    keep the map in request memory only (see "PII redaction").
 5. **Reserve budget.** Estimate cost as `est_input_tokens * max_input_price + (max_tokens or
    LGW_DEFAULT_MAX_OUTPUT_TOKENS) * max_output_price`, max prices taken across the model's
-   candidate routes so the estimate covers whichever route wins. Reserve atomically; rejection:
+   candidate routes so the estimate covers whichever route wins. The same output cap is sent
+   upstream on every provider (`max_completion_tokens` for OpenAI), so the completion can never
+   run longer than the hold assumed. Reserve atomically; rejection:
    429 `budget_exceeded`. Null-budget keys skip this step.
 6. **Cache** (opt-in per key): exact-match lookup by prompt hash, then semantic lookup by
    embedding similarity. Hit: release the reservation, restore PII, record `cache_hit`, respond.
@@ -65,7 +67,8 @@ Admin CLI (lgw): keys / routes / prices / usage, direct DB access, no HTTP
   `stream_options: {"include_usage": true}` (the synthetic usage chunk is forwarded only if the
   client asked for it), Anthropic via `message_start` (input) and `message_delta` (output),
   Gemini via `usageMetadata` on chunks. A stream that ends without usage falls back to
-  `ceil(chars / 4)` over redacted prompt plus streamed content, flagged `tokens_estimated`.
+  the conservative estimate (docs/decisions.md, 7) over redacted prompt plus streamed content,
+  flagged `tokens_estimated`.
 - **Client disconnect** (write failure or cancelled task): close upstream immediately, commit
   usage observed so far (or the estimate), finalize with status `cut_off`. Consumed tokens are
   never refunded; the provider billed for them.
@@ -118,7 +121,7 @@ Adapters implement one interface: `translate_request`, `parse_response`, `transl
 | `max_tokens` | Required: default `LGW_DEFAULT_MAX_OUTPUT_TOKENS` when absent | `generationConfig.maxOutputTokens` |
 | Sampling | `temperature`, `top_p`, `stop_sequences` | `generationConfig` equivalents |
 | Finish reason | `end_turn` -> `stop`, `max_tokens` -> `length` | `STOP` -> `stop`, `MAX_TOKENS` -> `length`, safety block -> `content_filter` |
-| Usage | `usage.input_tokens` / `output_tokens` | `usageMetadata.promptTokenCount` / `candidatesTokenCount` |
+| Usage | `usage.input_tokens` / `output_tokens` | `usageMetadata.promptTokenCount` / `candidatesTokenCount + thoughtsTokenCount` (thinking is billed as output; thought parts are never relayed) |
 | Streaming | `message_start` / `content_block_delta` / `message_delta` / `message_stop` -> OpenAI chunks | `streamGenerateContent?alt=sse` chunks -> OpenAI chunks |
 | Errors | `error.type` / `message` -> envelope | `error.status` / `message` -> envelope |
 
@@ -156,7 +159,10 @@ Two layers, both scoped to `(key_id, model)` so entries can never leak across te
 2. **Semantic layer.** The redacted prompt is embedded via `LGW_EMBEDDING_PROVIDER` /
    `LGW_EMBEDDING_MODEL`; the gateway scans the newest `LGW_CACHE_SCAN_LIMIT` entries for the
    key/model with pure-Python cosine similarity (no numpy; acceptable at the default bound of
-   512) and serves the best match at or above `LGW_CACHE_SIMILARITY_THRESHOLD`. No embedding
+   512) and serves the best match at or above `LGW_CACHE_SIMILARITY_THRESHOLD`. Only entries
+   with the same `context_hash` (sampling parameters and system messages, matched exactly) are
+   candidates: similarity says two questions are paraphrases, not that an answer written under
+   another output cap, stop sequence, temperature, or system instruction fits this request. No embedding
    provider configured: this layer is off, the exact layer still works.
 
 Entries hold the provider response **with placeholders intact** (never restored PII) plus token
@@ -174,7 +180,7 @@ fabricate values. Only successful, non-cut-off responses are cached; entries exp
 | Malformed provider response | Failed attempt (`bad_response`), fails over; body excerpt logged (capped), never returned. |
 | Upstream error mid-stream (after first client byte) | SSE error event, stream closed, observed cost committed, row `failed`, no failover. |
 | Client disconnect mid-stream | Upstream closed, observed/estimated usage committed, row `cut_off`. |
-| Stream ends without usage | `ceil(chars/4)` estimate, `tokens_estimated = true`, cost committed from it. |
+| Stream ends without usage | Conservative estimate, `tokens_estimated = true`, cost committed from it. |
 | First request of a month (period row missing) | `INSERT OR IGNORE` then reserve; the unique index makes the concurrent race harmless. |
 | Crash between reserve and commit | Sweeper releases after TTL, row `failed(swept)`; budget frees itself without operator action. |
 | Redis down / embedding call fails | Warning logged; exact cache served from SQLite / semantic layer skipped for that request; no request ever fails because of the cache. |
@@ -351,7 +357,7 @@ optional. Variables (see `.env.example`):
 | `REDIS_URL` | Optional; enables the exact-cache accelerator. |
 | `LGW_EMBEDDING_PROVIDER` / `LGW_EMBEDDING_MODEL` | Optional; enables the semantic cache layer. |
 | `LGW_CONNECT_TIMEOUT_SECONDS` / `LGW_UPSTREAM_TIMEOUT_SECONDS` | Upstream connect timeout (default 5); read timeout, non-stream (default 120), per-chunk gap for streams (default 60). |
-| `LGW_DEFAULT_MAX_OUTPUT_TOKENS` | Output cap for estimates and Anthropic's required max_tokens (default 1024). |
+| `LGW_DEFAULT_MAX_OUTPUT_TOKENS` | Output cap sent to every provider when the client omits `max_tokens`, and used for the budget estimate (default 1024). |
 | `LGW_RESERVATION_TTL_SECONDS` | Sweeper threshold (default 900). |
 | `LGW_CACHE_SIMILARITY_THRESHOLD` / `LGW_CACHE_TTL_HOURS` / `LGW_CACHE_SCAN_LIMIT` / `LGW_CACHE_MAX_ENTRIES_PER_KEY` | Cache tuning (defaults 0.93 / 24 / 512 / 2000). |
 | `LGW_MAX_BODY_KB` | Request body limit (default 256); larger bodies get 413. |

@@ -37,8 +37,24 @@ _CREDENTIAL_REASONS = frozenset({"API_KEY_INVALID", "API_KEY_EXPIRED"})
 
 
 def _text_of(candidate: dict[str, Any]) -> str:
+    """The answer text. Thought-summary parts are reasoning, not answer, and are dropped."""
     parts = (candidate.get("content") or {}).get("parts") or []
-    return "".join(str(part.get("text", "")) for part in parts)
+    return "".join(str(part.get("text", "")) for part in parts if not part.get("thought"))
+
+
+def _output_tokens(usage: dict[str, Any]) -> int | None:
+    """Billed output: answer tokens plus thinking tokens, or None when neither is reported.
+
+    Thinking models report their reasoning in `thoughtsTokenCount`, separately from
+    `candidatesTokenCount`, but bill it at the output rate. Counting only the candidates would
+    under-cost every request to such a model, often by most of its price.
+    """
+    counts = [
+        int(usage[field])
+        for field in ("candidatesTokenCount", "thoughtsTokenCount")
+        if usage.get(field) is not None
+    ]
+    return sum(counts) if counts else None
 
 
 def _decode_chunk(data: str) -> dict[str, Any]:
@@ -113,7 +129,7 @@ class GeminiProvider(Provider):
             raise ValueError("response contained no candidates")
         usage = payload.get("usageMetadata") or {}
         prompt_tokens = int(usage.get("promptTokenCount", 0))
-        completion_tokens = int(usage.get("candidatesTokenCount", 0))
+        completion_tokens = _output_tokens(usage) or 0
         response = ChatCompletionResponse.model_validate(
             {
                 "id": f"chatcmpl-{request_id}",
@@ -170,18 +186,14 @@ class GeminiProvider(Provider):
                 if finish:
                     yield StreamEvent(finish_reason=FINISH_REASONS.get(finish, "stop"))
             if usage:
-                # Gemini omits `candidatesTokenCount` on chunks that produced no output yet.
+                # Gemini omits the output counts on chunks that produced no output yet.
                 # Reading an absent count as zero would report free output as provider-reported
                 # usage; leaving it unset keeps the flagged estimate fallback.
                 yield StreamEvent(
                     prompt_tokens=(
                         int(usage["promptTokenCount"]) if "promptTokenCount" in usage else None
                     ),
-                    completion_tokens=(
-                        int(usage["candidatesTokenCount"])
-                        if "candidatesTokenCount" in usage
-                        else None
-                    ),
+                    completion_tokens=_output_tokens(usage),
                 )
 
     def rejects_credentials(self, status_code: int, payload: dict[str, Any] | None) -> bool:
