@@ -5,6 +5,8 @@ or before the request time, so a later price change never re-costs history.
 """
 
 import math
+import re
+from collections.abc import Iterable
 from datetime import datetime
 from decimal import ROUND_HALF_UP, Decimal
 
@@ -43,6 +45,54 @@ def compute_cost(price: Price, prompt_tokens: int, completion_tokens: int) -> De
     return total.quantize(CENTS, rounding=ROUND_HALF_UP)
 
 
+# Chat formats wrap every message in role and delimiter tokens (OpenAI documents 3 per
+# message plus 3 to prime the reply); a little headroom covers the other providers.
+MESSAGE_OVERHEAD_TOKENS = 4
+REPLY_PRIMING_TOKENS = 3
+
+# ASCII is split the way BPE pre-tokenizers split it. Anything else is one non-ASCII character.
+_PIECES = re.compile(r"[A-Za-z]+|[0-9]|\s+|[\x21-\x7e]|[^\x00-\x7f]")
+
+
+def _piece_tokens(piece: str) -> int:
+    first = piece[0]
+    if not first.isascii():
+        # Byte-level BPE (OpenAI, Anthropic) and SentencePiece with byte fallback (Gemini)
+        # never spend more than one token on a byte, so the UTF-8 length is a hard ceiling.
+        # CJK, Indic, and other scripts can cost well over one token per character.
+        return len(piece.encode("utf-8"))
+    if first.isalpha():
+        # Common words are one token, but identifiers, rare words, and random strings
+        # (hashes, base64) split into short fragments.
+        return math.ceil(len(piece) / 3)
+    if first.isspace():
+        # A single space merges into the next word; newlines and indentation do not.
+        if piece == " ":
+            return 0
+        newlines = piece.count("\n")
+        return newlines + math.ceil((len(piece) - newlines) / 4)
+    # A digit (several tokenizers split numbers digit by digit) or a punctuation mark.
+    return 1
+
+
 def estimate_tokens(text: str) -> int:
-    """Rough token count used only where provider usage is unavailable."""
-    return math.ceil(len(text) / 4)
+    """Conservative token count, used only where the provider has not reported one.
+
+    It deliberately errs high: it sizes budget holds, where an underestimate lets a key
+    overspend its limit, and bills a stream that died before reporting usage. A flat
+    characters-per-token ratio undercounts code and symbols by about 2x and non-Latin scripts
+    by 4x or more. This never exceeds the UTF-8 byte length, which is a ceiling for every
+    supported provider's tokenizer.
+    """
+    if not text:
+        return 0
+    estimate = sum(_piece_tokens(piece) for piece in _PIECES.findall(text))
+    return min(estimate, len(text.encode("utf-8")))
+
+
+def estimate_prompt_tokens(contents: Iterable[str]) -> int:
+    """Conservative prompt size for a list of message contents, chat framing included."""
+    total = REPLY_PRIMING_TOKENS
+    for content in contents:
+        total += MESSAGE_OVERHEAD_TOKENS + estimate_tokens(content)
+    return total

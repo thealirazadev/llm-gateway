@@ -66,8 +66,14 @@ rate-limit 429 would invite.
 Token counts always come from the provider, including in streams: OpenAI's `include_usage`,
 Anthropic's `message_start` and `message_delta`, Gemini's `usageMetadata`. tiktoken only matches
 OpenAI models, so local counting would be wrong for two of three providers and add a dependency.
-A `ceil(chars/4)` estimate is used only when a stream dies before usage arrives, and the row is
-flagged `tokens_estimated` so reports stay honest. The gateway always sends
+Where no provider count exists, a conservative local estimate stands in: it sizes the budget
+hold before the call, and bills a stream that dies before usage arrives, with the row flagged
+`tokens_estimated` so reports stay honest. It errs high on purpose, because an undercount lets a
+key spend past its limit. A flat `chars/4` ratio undercounted code by about 2x and CJK or Indic
+text by 4x or more, so the estimate counts ASCII the way BPE pre-tokenizers split it (a
+punctuation mark or a digit is a token, a word is a third of its letters) and every non-ASCII
+byte as a token, capped at the UTF-8 byte length that no supported tokenizer exceeds, plus 4
+tokens of chat framing per message. The gateway always sends
 `stream_options.include_usage` to OpenAI, but forwards the usage chunk to the client only when
 the client asked for it: accounting must not depend on a client flag, and the client contract
 must not change because of an internal need.

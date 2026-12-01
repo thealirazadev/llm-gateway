@@ -6,6 +6,7 @@ from sqlalchemy import select
 
 from app.db import session_scope
 from app.models import Request as RequestRow
+from app.services.cost import estimate_tokens
 from tests.conftest import sse_payloads, sse_upstream
 
 BODY = {
@@ -156,8 +157,8 @@ async def test_gemini_usage_without_an_output_count_falls_back_to_the_estimate(
     assert row.status == "ok"
     assert row.prompt_tokens == 184
     assert row.tokens_estimated is True
-    assert row.completion_tokens == 3  # ceil(len("Hello there.") / 4)
-    assert Decimal(row.cost_usd) == Decimal("0.000078")
+    assert row.completion_tokens == estimate_tokens("Hello there.") == 5
+    assert Decimal(row.cost_usd) == Decimal("0.000082")
 
 
 async def test_gemini_400_surfaces_the_upstream_message(

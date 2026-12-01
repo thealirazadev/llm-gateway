@@ -39,11 +39,15 @@ from app.schemas import (
     ChunkDelta,
     Usage,
     chunk_json,
-    prompt_text,
 )
 from app.services.budget import finalizable_request, settle_request
 from app.services.cache import CachedAnswer
-from app.services.cost import compute_cost, estimate_tokens, resolve_price
+from app.services.cost import (
+    compute_cost,
+    estimate_prompt_tokens,
+    estimate_tokens,
+    resolve_price,
+)
 from app.services.router import record_attempt
 
 logger = get_logger(__name__)
@@ -123,7 +127,7 @@ def _resolve_usage(state: _StreamState, body: ChatCompletionRequest) -> tuple[in
     prompt_tokens = (
         state.prompt_tokens
         if state.prompt_tokens is not None
-        else estimate_tokens(prompt_text(body))
+        else estimate_prompt_tokens(message.content for message in body.messages)
     )
     completion_tokens = (
         state.completion_tokens
