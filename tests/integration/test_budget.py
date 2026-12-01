@@ -229,6 +229,30 @@ async def test_a_stream_swept_mid_flight_still_commits_its_cost(
         assert session.scalar(select(RequestRow.status)) == "ok"
 
 
+async def test_the_hold_does_not_undercount_a_non_latin_prompt(
+    client: httpx.AsyncClient, budget_key, seed_route, seed_price, upstream
+) -> None:
+    """300 CJK characters can cost about 900 tokens; a chars/4 estimate held only 75.
+
+    At $1000 per million input tokens that held $0.08 against a $0.50 budget and let a
+    request worth up to $0.90 through. The hold must cover the prompt's worst case.
+    """
+    seed_route()
+    seed_price(input_usd="1000", output_usd="0")
+    calls = []
+    upstream(lambda request: calls.append(request) or httpx.Response(200, json=openai_response()))
+    body = dict(BODY, messages=[{"role": "user", "content": "数据" * 150}])
+
+    response = await client.post(
+        "/v1/chat/completions", headers=auth(budget_key("0.50")), json=body
+    )
+
+    assert response.status_code == 429
+    assert response.json()["error"]["code"] == "insufficient_quota"
+    assert calls == []
+    assert Decimal(period().reserved_usd) == 0
+
+
 async def test_sweeper_releases_a_hold_that_was_never_settled(budget_key, db) -> None:
     budget_key("5.00")
     with session_scope() as session:

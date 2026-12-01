@@ -49,7 +49,7 @@ from app.schemas import (
 )
 from app.services import cache
 from app.services.budget import finalizable_request, reserve, settle_request
-from app.services.cost import compute_cost, estimate_tokens, resolve_price
+from app.services.cost import compute_cost, estimate_prompt_tokens, resolve_price
 from app.services.redaction import Redactor, restore
 from app.services.router import resolve_routes, run_attempts
 from app.services.streaming import stream_completion
@@ -118,7 +118,7 @@ def _estimate_budget(
     if not routes:
         return None
 
-    prompt_tokens = estimate_tokens(prompt_text(body))
+    prompt_tokens = estimate_prompt_tokens(message.content for message in body.messages)
     output_tokens = body.max_tokens or get_settings().lgw_default_max_output_tokens
 
     # Get prices for all routes and use the highest.
