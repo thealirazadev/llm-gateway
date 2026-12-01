@@ -177,3 +177,71 @@ async def test_gemini_400_surfaces_the_upstream_message(
     assert response.status_code == 400
     assert response.json()["error"]["code"] == "upstream_rejected"
     assert response.json()["error"]["message"] == "bad request"
+
+
+THINKING_USAGE = {
+    "promptTokenCount": 184,
+    "candidatesTokenCount": 96,
+    "thoughtsTokenCount": 500,
+    "totalTokenCount": 780,
+}
+
+
+async def test_gemini_thinking_tokens_are_billed_as_output(
+    client: httpx.AsyncClient, api_key: str, seed_route, seed_price, upstream
+) -> None:
+    """Thinking models bill `thoughtsTokenCount` at the output rate; it must be costed."""
+    route(seed_route, seed_price)
+    upstream(lambda request: httpx.Response(200, json=dict(RESPONSE, usageMetadata=THINKING_USAGE)))
+
+    response = await client.post("/v1/chat/completions", headers=auth(api_key), json=BODY)
+
+    assert response.status_code == 200
+    assert response.json()["usage"]["completion_tokens"] == 596
+    assert response.json()["usage"]["total_tokens"] == 780
+    with session_scope() as session:
+        row = session.scalar(select(RequestRow))
+    assert row.completion_tokens == 596
+    # 184 * $0.40 + 596 * $1.60 per million.
+    assert Decimal(row.cost_usd) == Decimal("0.001027")
+
+
+async def test_gemini_streamed_thinking_tokens_are_billed_and_thoughts_never_relayed(
+    client: httpx.AsyncClient, api_key: str, seed_route, seed_price, upstream
+) -> None:
+    thought = json.dumps(
+        {
+            "candidates": [
+                {
+                    "content": {
+                        "parts": [{"text": "Planning a greeting.", "thought": True}],
+                        "role": "model",
+                    },
+                    "index": 0,
+                }
+            ]
+        }
+    )
+    route(seed_route, seed_price)
+    upstream(
+        sse_upstream(
+            thought,
+            gemini_chunk("Hello "),
+            gemini_chunk("there.", finish="STOP", usage=THINKING_USAGE),
+        )
+    )
+
+    body = dict(BODY, stream=True, stream_options={"include_usage": True})
+    response = await client.post("/v1/chat/completions", headers=auth(api_key), json=body)
+
+    chunks = [json.loads(payload) for payload in sse_payloads(response.text)[:-1]]
+    text = "".join(
+        choice["delta"].get("content", "") for chunk in chunks for choice in chunk["choices"]
+    )
+    assert text == "Hello there."
+    assert chunks[-1]["usage"]["completion_tokens"] == 596
+    with session_scope() as session:
+        row = session.scalar(select(RequestRow))
+    assert row.tokens_estimated is False
+    assert row.completion_tokens == 596
+    assert Decimal(row.cost_usd) == Decimal("0.001027")
