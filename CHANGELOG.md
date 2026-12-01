@@ -11,6 +11,9 @@
   `max_tokens` field now accept the client's limit too.
 - Fix: a request swept for outliving its reservation TTL now still commits its actual cost to the
   budget and records it on the request row when it completes, as the architecture doc describes.
+- Fix: Gemini thinking tokens (`thoughtsTokenCount`) are now counted as completion tokens, streamed
+  or not. Thinking models bill them at the output rate, so requests to them were under-costed,
+  often by most of their price. Thought-summary parts are dropped from the answer text.
 
 ## 0.2.0 - 2026-11-09
 

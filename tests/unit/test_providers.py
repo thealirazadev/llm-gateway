@@ -178,6 +178,30 @@ def test_gemini_finish_reasons_map_to_openai_values(reason: str, expected: str) 
     )
 
 
+def test_gemini_thoughts_count_as_output_and_never_reach_the_answer() -> None:
+    candidate = {
+        "content": {
+            "parts": [{"text": "Reasoning...", "thought": True}, {"text": "Hello there."}],
+            "role": "model",
+        },
+        "finishReason": "STOP",
+    }
+    payload = {
+        "candidates": [candidate],
+        "usageMetadata": {
+            "promptTokenCount": 184,
+            "candidatesTokenCount": 96,
+            "thoughtsTokenCount": 400,
+        },
+    }
+
+    result = GEMINI.parse_response(payload, "01J2ZK", "gemini-pro")
+
+    assert result.response.choices[0].message.content == "Hello there."
+    assert result.completion_tokens == 496
+    assert result.response.usage.total_tokens == 680
+
+
 def test_gemini_without_candidates_is_a_bad_response() -> None:
     with pytest.raises(ValueError):
         GEMINI.parse_response({"candidates": []}, "01J2ZK", "gemini-flash")
