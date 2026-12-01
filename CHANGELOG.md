@@ -4,6 +4,11 @@
 
 - Docs: design decisions and their reasons collected in `docs/decisions.md`; internal planning
   documents removed.
+- Fix: OpenAI calls now always carry an output cap (`max_completion_tokens`, the client's
+  `max_tokens` or `LGW_DEFAULT_MAX_OUTPUT_TOKENS`). Previously a request without `max_tokens` was
+  sent uncapped while its budget hold assumed the default cap, so one long completion could
+  overshoot the reservation by an order of magnitude. Reasoning models that reject the legacy
+  `max_tokens` field now accept the client's limit too.
 - Fix: a request swept for outliving its reservation TTL now still commits its actual cost to the
   budget and records it on the request row when it completes, as the architecture doc describes.
 

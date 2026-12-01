@@ -38,7 +38,9 @@ Admin CLI (lgw): keys / routes / prices / usage, direct DB access, no HTTP
    keep the map in request memory only (see "PII redaction").
 5. **Reserve budget.** Estimate cost as `est_input_tokens * max_input_price + (max_tokens or
    LGW_DEFAULT_MAX_OUTPUT_TOKENS) * max_output_price`, max prices taken across the model's
-   candidate routes so the estimate covers whichever route wins. Reserve atomically; rejection:
+   candidate routes so the estimate covers whichever route wins. The same output cap is sent
+   upstream on every provider (`max_completion_tokens` for OpenAI), so the completion can never
+   run longer than the hold assumed. Reserve atomically; rejection:
    429 `budget_exceeded`. Null-budget keys skip this step.
 6. **Cache** (opt-in per key): exact-match lookup by prompt hash, then semantic lookup by
    embedding similarity. Hit: release the reservation, restore PII, record `cache_hit`, respond.
@@ -351,7 +353,7 @@ optional. Variables (see `.env.example`):
 | `REDIS_URL` | Optional; enables the exact-cache accelerator. |
 | `LGW_EMBEDDING_PROVIDER` / `LGW_EMBEDDING_MODEL` | Optional; enables the semantic cache layer. |
 | `LGW_CONNECT_TIMEOUT_SECONDS` / `LGW_UPSTREAM_TIMEOUT_SECONDS` | Upstream connect timeout (default 5); read timeout, non-stream (default 120), per-chunk gap for streams (default 60). |
-| `LGW_DEFAULT_MAX_OUTPUT_TOKENS` | Output cap for estimates and Anthropic's required max_tokens (default 1024). |
+| `LGW_DEFAULT_MAX_OUTPUT_TOKENS` | Output cap sent to every provider when the client omits `max_tokens`, and used for the budget estimate (default 1024). |
 | `LGW_RESERVATION_TTL_SECONDS` | Sweeper threshold (default 900). |
 | `LGW_CACHE_SIMILARITY_THRESHOLD` / `LGW_CACHE_TTL_HOURS` / `LGW_CACHE_SCAN_LIMIT` / `LGW_CACHE_MAX_ENTRIES_PER_KEY` | Cache tuning (defaults 0.93 / 24 / 512 / 2000). |
 | `LGW_MAX_BODY_KB` | Request body limit (default 256); larger bodies get 413. |
