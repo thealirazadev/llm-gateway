@@ -1,11 +1,24 @@
-"""Chunk framing and the streaming placeholder restoration buffer."""
+"""Chunk framing, the streaming placeholder restoration buffer, and stream text accounting."""
 
 import json
 
 import pytest
 
-from app.schemas import ChatCompletionChunk, ChunkChoice, ChunkDelta, Usage, chunk_json
-from app.services.streaming import MAX_PLACEHOLDER_CHARS, RestorationBuffer
+from app.schemas import (
+    ChatCompletionChunk,
+    ChatCompletionRequest,
+    ChunkChoice,
+    ChunkDelta,
+    Usage,
+    chunk_json,
+)
+from app.services.cost import estimate_tokens
+from app.services.streaming import (
+    MAX_PLACEHOLDER_CHARS,
+    RestorationBuffer,
+    _resolve_usage,
+    _StreamState,
+)
 
 MAP = {"<pii_email_1>": "jane@example.com", "<pii_email_10>": "bob@example.com"}
 
@@ -113,3 +126,23 @@ def test_the_hold_is_capped_by_the_bound_not_by_the_longest_placeholder() -> Non
 
     assert len(partial) - len(released) <= MAX_PLACEHOLDER_CHARS
     assert released + buffer.flush() == partial
+
+
+def test_stream_state_joins_every_delta_in_order() -> None:
+    state = _StreamState()
+    assert state.text == ""
+    for piece in ("The ", "ticket ", "", "is ", "closed."):
+        state.parts.append(piece)
+    assert state.text == "The ticket is closed."
+
+
+def test_an_unreported_completion_is_estimated_from_the_whole_stream() -> None:
+    body = ChatCompletionRequest(model="m", messages=[{"role": "user", "content": "hi"}])
+    state = _StreamState(prompt_tokens=7)
+    deltas = [f"word{i} " for i in range(5000)]
+    state.parts.extend(deltas)
+
+    prompt_tokens, completion_tokens, estimated = _resolve_usage(state, body)
+
+    assert (prompt_tokens, estimated) == (7, True)
+    assert completion_tokens == estimate_tokens("".join(deltas))
