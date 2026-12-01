@@ -3,13 +3,14 @@ from datetime import timedelta
 
 import httpx
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from app.auth import generate_key
 from app.config import get_settings
 from app.db import session_scope
 from app.models import CacheEntry, VirtualKey, utcnow
 from app.models import Request as RequestRow
+from app.schemas import ChatCompletionRequest
 from app.services import cache
 from tests.conftest import (
     openai_chunk,
@@ -247,3 +248,75 @@ async def test_an_embedding_outage_degrades_to_a_normal_upstream_call(
     assert response.headers["X-LGW-Cache"] == "miss"
     with session_scope() as session:
         assert session.scalar(select(CacheEntry.embedding)) is None
+
+
+@pytest.fixture
+def semantic_layer(monkeypatch):
+    monkeypatch.setenv("LGW_EMBEDDING_PROVIDER", "openai")
+    monkeypatch.setenv("LGW_EMBEDDING_MODEL", "text-embedding-3-small")
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"max_tokens": 5},
+        {"temperature": 1.5},
+        {"stop": ["\n"]},
+        {"system": "Answer only in French."},
+    ],
+    ids=["max_tokens", "temperature", "stop", "system"],
+)
+async def test_a_paraphrase_under_other_sampling_or_system_prompt_misses(
+    client: httpx.AsyncClient, counting_upstream, semantic_layer, change: dict
+) -> None:
+    """A semantic hit must have been generated under the same constraints as this request.
+
+    Otherwise a truncated answer would serve an uncapped request, or an answer written for
+    one system instruction would be served under another.
+    """
+    key = make_key()
+    await client.post("/v1/chat/completions", headers=auth(key), json=body())
+    paraphrase = body("How long do refunds take?")
+    if "system" in change:
+        paraphrase["messages"].insert(0, {"role": "system", "content": change["system"]})
+    else:
+        paraphrase.update(change)
+
+    response = await client.post("/v1/chat/completions", headers=auth(key), json=paraphrase)
+
+    assert response.headers["X-LGW-Cache"] == "miss"
+    assert len([c for c in counting_upstream if "messages" in c]) == 2
+
+
+async def test_entries_without_a_context_hash_only_match_exactly(
+    client: httpx.AsyncClient, counting_upstream, semantic_layer
+) -> None:
+    """Rows cached before the context hash existed must never serve a semantic hit."""
+    key = make_key()
+    await client.post("/v1/chat/completions", headers=auth(key), json=body())
+    with session_scope() as session:
+        session.execute(update(CacheEntry).values(context_hash=None))
+
+    exact = await client.post("/v1/chat/completions", headers=auth(key), json=body())
+    paraphrase = await client.post(
+        "/v1/chat/completions", headers=auth(key), json=body("How long do refunds take?")
+    )
+
+    assert exact.headers["X-LGW-Cache"] == "hit"
+    assert paraphrase.headers["X-LGW-Cache"] == "miss"
+
+
+def test_context_hash_ignores_user_turns_but_not_sampling_or_system() -> None:
+    def request(**extra) -> ChatCompletionRequest:
+        messages = extra.pop("messages", [{"role": "user", "content": "a"}])
+        return ChatCompletionRequest(model="m", messages=messages, **extra)
+
+    base = cache.context_hash(request())
+    assert cache.context_hash(request(messages=[{"role": "user", "content": "b"}])) == base
+    assert cache.context_hash(request(max_tokens=10)) != base
+    assert cache.context_hash(request(stop="x")) != base
+    system = [{"role": "system", "content": "s"}, {"role": "user", "content": "a"}]
+    assert cache.context_hash(request(messages=system)) != base

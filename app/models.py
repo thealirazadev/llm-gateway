@@ -152,12 +152,16 @@ class CacheEntry(Base):
     __table_args__ = (
         UniqueConstraint("key_id", "model", "prompt_hash", name="uq_cache_entries_scope_hash"),
         Index("ix_cache_entries_scope_created", "key_id", "model", "created_at"),
+        Index("ix_cache_entries_semantic_scan", "key_id", "model", "context_hash", "created_at"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     key_id: Mapped[int] = mapped_column(ForeignKey("virtual_keys.id"), nullable=False)
     model: Mapped[str] = mapped_column(String(128), nullable=False)
     prompt_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    # Sampling parameters and system messages; a semantic hit must match it exactly. Null on
+    # entries written before it existed, which therefore only ever match exactly.
+    context_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     embedding: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
     response_json: Mapped[str] = mapped_column(Text, nullable=False)
     prompt_tokens: Mapped[int] = mapped_column(Integer, nullable=False)

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Fix: a semantic cache hit now requires the same sampling parameters (`max_tokens`, `stop`,
+  `temperature`, `top_p`) and system messages as the cached entry. Previously any paraphrase
+  above the similarity threshold matched, so an answer truncated by a small `max_tokens`, or
+  written under a different system instruction, could be served. Migration `0002` adds
+  `cache_entries.context_hash`; entries cached before it still serve exact matches only.
 - Docs: design decisions and their reasons collected in `docs/decisions.md`; internal planning
   documents removed.
 - Fix: OpenAI calls now always carry an output cap (`max_completion_tokens`, the client's
