@@ -36,7 +36,8 @@ class OpenAIProvider(Provider):
     name = "openai"
 
     def build_call(self, body: ChatCompletionRequest, provider_model: str) -> ProviderCall:
-        api_key = get_settings().openai_api_key
+        settings = get_settings()
+        api_key = settings.openai_api_key
         if not api_key:
             raise ProviderFailure(OUTCOME_CONNECT_ERROR, "OPENAI_API_KEY is not configured.")
         payload: dict[str, Any] = {
@@ -45,10 +46,16 @@ class OpenAIProvider(Provider):
                 {"role": message.role, "content": message.content} for message in body.messages
             ],
         }
-        for field_name in ("temperature", "top_p", "max_tokens", "stop"):
+        for field_name in ("temperature", "top_p", "stop"):
             value = getattr(body, field_name)
             if value is not None:
                 payload[field_name] = value
+        # The budget hold assumes the completion is capped at max_tokens, or the configured
+        # default when the client sent none, so the cap is always sent upstream: without it
+        # the model may generate up to its own limit and blow far past the reservation.
+        # `max_completion_tokens` is the field every current chat model accepts; reasoning
+        # models reject the legacy `max_tokens`.
+        payload["max_completion_tokens"] = body.max_tokens or settings.lgw_default_max_output_tokens
         return ProviderCall(
             url=f"{OPENAI_BASE_URL}/chat/completions",
             headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},

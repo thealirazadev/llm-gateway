@@ -1,4 +1,5 @@
 import asyncio
+import json
 from datetime import timedelta
 from decimal import Decimal
 
@@ -262,3 +263,26 @@ async def test_sweeper_releases_a_hold_that_was_never_settled(budget_key, db) ->
     with session_scope() as session:
         request = session.scalar(select(RequestRow))
     assert (request.status, request.error_code) == ("failed", "swept")
+
+
+async def test_request_without_max_tokens_is_capped_upstream_at_what_it_held(
+    client: httpx.AsyncClient, budget_key, priced_route, upstream
+) -> None:
+    """The hold covers LGW_DEFAULT_MAX_OUTPUT_TOKENS, so the upstream call must be capped there."""
+    seen: dict = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["payload"] = json.loads(request.content)
+        with session_scope() as session:
+            seen["held"] = session.scalar(select(Reservation.amount_usd))
+        return httpx.Response(200, json=openai_response(completion_tokens=10))
+
+    upstream(handler)
+    body = {key: value for key, value in BODY.items() if key != "max_tokens"}
+
+    response = await client.post("/v1/chat/completions", headers=auth(budget_key("5")), json=body)
+
+    assert response.status_code == 200
+    # 1024 default output tokens at $1000 per million.
+    assert Decimal(seen["held"]) == Decimal("1.024")
+    assert seen["payload"]["max_completion_tokens"] == 1024

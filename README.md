@@ -84,7 +84,7 @@ format; the gateway translates the request, the response, the stream, and the er
 
 | Provider | Credential | Upstream API | Notes on translation |
 |---|---|---|---|
-| `openai` | `OPENAI_API_KEY` | `/v1/chat/completions` | Passthrough; usage is requested with `stream_options.include_usage`. |
+| `openai` | `OPENAI_API_KEY` | `/v1/chat/completions` | Passthrough; `max_tokens` is sent as `max_completion_tokens`, defaulting to `LGW_DEFAULT_MAX_OUTPUT_TOKENS`; usage is requested with `stream_options.include_usage`. |
 | `anthropic` | `ANTHROPIC_API_KEY` | Messages API | System messages hoisted to `system`; `max_tokens` is required upstream and falls back to `LGW_DEFAULT_MAX_OUTPUT_TOKENS`. |
 | `gemini` | `GEMINI_API_KEY` | `generateContent` | System messages hoisted to `systemInstruction`; the `assistant` role becomes `model`; sampling moves into `generationConfig`. |
 
