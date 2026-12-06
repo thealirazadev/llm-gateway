@@ -30,8 +30,11 @@ Admin CLI (lgw): keys / routes / prices / usage, direct DB access, no HTTP
 1. **Auth.** SHA-256 the bearer token, look up an active `virtual_keys` row by `key_hash` (no
    secret comparison, so no timing channel). Miss or revoked: 401 `invalid_api_key`.
 2. **Validate.** Pydantic (`extra="forbid"`) over the OpenAI chat shape: `model`, `messages`
-   (string content), `stream`, `stream_options`, `temperature`, `top_p`, `max_tokens`, `stop`.
-   `tools`, image parts, or `n > 1`: 400 `unsupported_parameter`; unknown model: 404.
+   (string content), `stream`, `stream_options`, `temperature`, `top_p`, `max_tokens`, `stop`,
+   `tools`, `tool_choice`, `parallel_tool_calls`, and tool turns (`tool_calls` on assistant
+   messages, `tool` messages with `tool_call_id`). Image parts or `n > 1`: 400
+   `unsupported_parameter`; tool arguments that are not a JSON object or a `tool_choice` naming
+   an undeclared tool: 400 `invalid_request`; unknown model: 404.
 3. **Record.** Insert the `requests` row with status `in_flight` and a ULID id: crashes stay
    forensically visible and `reservations` gets a valid FK target.
 4. **Redact.** Replace emails, phones, and Luhn-valid card numbers with numbered placeholders;
