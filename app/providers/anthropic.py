@@ -2,7 +2,9 @@
 
 Translation only: system messages are hoisted to the top-level `system` field, `max_tokens`
 is mandatory upstream so it falls back to the configured default, and stop reasons map onto
-the canonical OpenAI values.
+the canonical OpenAI values. Tool calls become `tool_use` blocks and tool results become
+`tool_result` blocks in a user turn; consecutive turns of one role are merged into one, which
+is how Anthropic expects the results of parallel calls.
 """
 
 import json
@@ -23,14 +25,86 @@ from app.providers.base import (
     StreamEvent,
     sse_data,
 )
-from app.schemas import ChatCompletionRequest, ChatCompletionResponse
+from app.schemas import ChatCompletionRequest, ChatCompletionResponse, ChatMessage
 
 FINISH_REASONS = {
+    "tool_use": "tool_calls",
     "end_turn": "stop",
     "stop_sequence": "stop",
     "max_tokens": "length",
     "refusal": "content_filter",
 }
+
+
+TOOL_CHOICES = {"auto": "auto", "required": "any", "none": "none"}
+
+
+def _blocks(message: ChatMessage) -> list[dict[str, Any]]:
+    if message.role == "tool":
+        return [
+            {
+                "type": "tool_result",
+                "tool_use_id": message.tool_call_id,
+                "content": message.content,
+            }
+        ]
+    blocks: list[dict[str, Any]] = (
+        [{"type": "text", "text": message.content}] if message.content else []
+    )
+    for call in message.tool_calls or []:
+        blocks.append(
+            {
+                "type": "tool_use",
+                "id": call.id,
+                "name": call.function.name,
+                "input": json.loads(call.function.arguments or "{}"),
+            }
+        )
+    return blocks
+
+
+def _messages(body: ChatCompletionRequest) -> list[dict[str, Any]]:
+    turns: list[dict[str, Any]] = []
+    for message in body.messages:
+        if message.role == "system":
+            continue
+        role = "assistant" if message.role == "assistant" else "user"
+        plain = message.role != "tool" and not message.tool_calls
+        if turns and turns[-1]["role"] == role:
+            previous = turns[-1]
+            if isinstance(previous["content"], str):
+                text = previous["content"]
+                previous["content"] = [{"type": "text", "text": text}] if text else []
+            previous["content"].extend(_blocks(message))
+        else:
+            turns.append({"role": role, "content": message.content if plain else _blocks(message)})
+    return turns
+
+
+def _tool_options(body: ChatCompletionRequest) -> dict[str, Any]:
+    if not body.tools:
+        return {}
+    options: dict[str, Any] = {
+        "tools": [
+            {
+                "name": tool.function.name,
+                **({"description": tool.function.description} if tool.function.description else {}),
+                "input_schema": tool.function.parameters or {"type": "object", "properties": {}},
+            }
+            for tool in body.tools
+        ]
+    }
+    choice = body.tool_choice
+    if isinstance(choice, str):
+        options["tool_choice"] = {"type": TOOL_CHOICES[choice]}
+    elif choice is not None:
+        options["tool_choice"] = {"type": "tool", "name": choice.function["name"]}
+    if body.parallel_tool_calls is False and choice != "none":
+        options["tool_choice"] = {
+            **options.get("tool_choice", {"type": "auto"}),
+            "disable_parallel_tool_use": True,
+        }
+    return options
 
 
 def _decode_event(data: str) -> dict[str, Any]:
@@ -58,12 +132,9 @@ class AnthropicProvider(Provider):
         )
         payload: dict[str, Any] = {
             "model": provider_model,
-            "messages": [
-                {"role": message.role, "content": message.content}
-                for message in body.messages
-                if message.role != "system"
-            ],
+            "messages": _messages(body),
             "max_tokens": body.max_tokens or settings.lgw_default_max_output_tokens,
+            **_tool_options(body),
         }
         if system:
             payload["system"] = system
@@ -93,11 +164,22 @@ class AnthropicProvider(Provider):
         usage = payload.get("usage") or {}
         prompt_tokens = int(usage.get("input_tokens", 0))
         completion_tokens = int(usage.get("output_tokens", 0))
+        blocks = payload.get("content") or []
         text = "".join(
-            str(block.get("text", ""))
-            for block in payload.get("content") or []
-            if block.get("type") == "text"
+            str(block.get("text", "")) for block in blocks if block.get("type") == "text"
         )
+        tool_calls = [
+            {
+                "id": block["id"],
+                "type": "function",
+                "function": {
+                    "name": block["name"],
+                    "arguments": json.dumps(block.get("input", {})),
+                },
+            }
+            for block in blocks
+            if block.get("type") == "tool_use"
+        ]
         response = ChatCompletionResponse.model_validate(
             {
                 "id": f"chatcmpl-{request_id}",
@@ -107,7 +189,11 @@ class AnthropicProvider(Provider):
                 "choices": [
                     {
                         "index": 0,
-                        "message": {"role": "assistant", "content": text},
+                        "message": {
+                            "role": "assistant",
+                            "content": text or (None if tool_calls else ""),
+                            "tool_calls": tool_calls or None,
+                        },
                         "finish_reason": FINISH_REASONS.get(payload.get("stop_reason") or ""),
                     }
                 ],
@@ -132,6 +218,7 @@ class AnthropicProvider(Provider):
         Input tokens arrive once on `message_start`; the running output count arrives on
         `message_delta`, whose last value is the final one.
         """
+        tool_index: dict[int, int] = {}  # content block index -> OpenAI tool call index
         async for data in sse_data(lines):
             payload = _decode_event(data)
             kind = payload.get("type")
@@ -145,10 +232,35 @@ class AnthropicProvider(Provider):
                     # as provider-reported; leaving it unset keeps the estimate fallback.
                     prompt_tokens=(int(usage["input_tokens"]) if "input_tokens" in usage else None),
                 )
+            elif kind == "content_block_start":
+                block = payload.get("content_block") or {}
+                if block.get("type") == "tool_use":
+                    index = tool_index.setdefault(payload["index"], len(tool_index))
+                    call = {"name": block["name"], "arguments": ""}
+                    yield StreamEvent(
+                        tool_calls=[
+                            {
+                                "index": index,
+                                "id": block["id"],
+                                "type": "function",
+                                "function": call,
+                            }
+                        ]
+                    )
             elif kind == "content_block_delta":
                 delta = payload.get("delta") or {}
                 if delta.get("type") == "text_delta":
                     yield StreamEvent(content=str(delta.get("text", "")))
+                elif delta.get("type") == "input_json_delta" and payload.get("index") in tool_index:
+                    arguments = str(delta.get("partial_json", ""))
+                    yield StreamEvent(
+                        tool_calls=[
+                            {
+                                "index": tool_index[payload["index"]],
+                                "function": {"arguments": arguments},
+                            }
+                        ]
+                    )
             elif kind == "message_delta":
                 usage = payload.get("usage") or {}
                 stop_reason = (payload.get("delta") or {}).get("stop_reason")
