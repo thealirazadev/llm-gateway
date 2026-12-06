@@ -116,11 +116,22 @@ def test_prices_are_append_only_and_listed_newest_first(lgw) -> None:
         == 2
     )
 
+    lgw("prices", "add", "openai", "c", "--input", "2", "--output", "8", "--cached-input", "0.5")
+    assert (
+        lgw(
+            "prices", "add", "openai", "c", "--input", "2", "--output", "8", "--cached-input", "-1"
+        )[0]
+        == 2
+    )
+
     code, out = lgw("prices", "list", "--provider", "openai", "--model", "m")
     rows = [line.split() for line in out.splitlines()[1:]]
 
     assert code == 0
     assert [row[3] for row in rows] == ["3.00", "1.00"]
+    assert [row[5] for row in rows] == ["-", "-"]
+    cached = lgw("prices", "list", "--model", "c")[1].splitlines()[1].split()
+    assert cached[3:6] == ["2.00", "8.00", "0.50"]
 
 
 def test_empty_listings_say_so(lgw) -> None:
