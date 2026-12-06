@@ -204,17 +204,18 @@ piece. `lgw routes list` prints the same numbered format for all models.
 ### lgw prices add / list
 
 ```
-$ lgw prices add openai gpt-4.1-mini --input 0.40 --output 1.60
-added price #7: openai gpt-4.1-mini in=$0.40/Mtok out=$1.60/Mtok effective 2026-07-27T10:20:00Z
+$ lgw prices add openai gpt-4.1-mini --input 0.40 --output 1.60 --cached-input 0.10
+added price #7: openai gpt-4.1-mini in=$0.40/Mtok out=$1.60/Mtok cached=$0.10/Mtok effective 2026-07-27T10:20:00Z
 
 $ lgw prices list --provider openai
-ID  PROVIDER  MODEL         IN_PER_MTOK  OUT_PER_MTOK  EFFECTIVE_AT
-7   openai    gpt-4.1-mini         0.40          1.60  2026-07-27T10:20:00Z
-3   openai    gpt-4.1-mini         0.15          0.60  2026-07-01T00:00:00Z
+ID  PROVIDER  MODEL         IN_PER_MTOK  OUT_PER_MTOK  CACHED_PER_MTOK  EFFECTIVE_AT
+7   openai    gpt-4.1-mini         0.40          1.60             0.10  2026-07-27T10:20:00Z
+3   openai    gpt-4.1-mini         0.15          0.60                -  2026-07-01T00:00:00Z
 ```
 
 Append-only: no edit, no delete. A new row with a later `effective_at` changes future requests
-only.
+only. `--cached-input` prices the prompt tokens the provider served from its cache; without it they
+cost the `--input` rate.
 
 ### lgw usage
 

@@ -23,7 +23,7 @@ lgw keys revoke NAME [--yes]
 lgw keys set-budget NAME USD
 lgw routes set MODEL PROVIDER:MODEL [PROVIDER:MODEL ...]
 lgw routes list
-lgw prices add PROVIDER MODEL --input USD_PER_MTOK --output USD_PER_MTOK [--effective-at ISO8601]
+lgw prices add PROVIDER MODEL --input USD_PER_MTOK --output USD_PER_MTOK [--cached-input USD_PER_MTOK] [--effective-at ISO8601]
 lgw prices list [--provider P] [--model M]
 lgw usage [--month YYYY-MM] [--key NAME] [--json]
 lgw usage --verify [--month YYYY-MM]
