@@ -43,7 +43,11 @@ class OpenAIProvider(Provider):
         payload: dict[str, Any] = {
             "model": provider_model,
             "messages": [
-                message.model_dump(exclude_none=True, exclude={"content"})
+                # extra_content is Gemini state; OpenAI has no field for it.
+                message.model_dump(
+                    exclude_none=True,
+                    exclude={"content": True, "tool_calls": {"__all__": {"extra_content"}}},
+                )
                 | {"content": message.content}
                 for message in body.messages
             ],

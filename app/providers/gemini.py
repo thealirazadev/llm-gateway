@@ -24,7 +24,7 @@ from app.providers.base import (
     StreamEvent,
     sse_data,
 )
-from app.schemas import ChatCompletionRequest, ChatCompletionResponse, ChatMessage
+from app.schemas import ChatCompletionRequest, ChatCompletionResponse, ChatMessage, ToolCall
 
 FINISH_REASONS = {
     "STOP": "stop",
@@ -35,6 +35,10 @@ FINISH_REASONS = {
 }
 
 TOOL_MODES = {"auto": "AUTO", "required": "ANY", "none": "NONE"}
+
+# Google's documented stand-in for a function call Gemini did not make itself (a history
+# from another provider after failover, or one a client built), so validation skips it.
+SKIP_SIGNATURE = "skip_thought_signature_validator"
 
 # ErrorInfo reasons Google attaches to a 400 when the API key itself is the problem.
 _CREDENTIAL_REASONS = frozenset({"API_KEY_INVALID", "API_KEY_EXPIRED"})
@@ -47,17 +51,32 @@ def _text_of(candidate: dict[str, Any]) -> str:
 
 
 def _tool_calls(candidate: dict[str, Any]) -> list[dict[str, Any]]:
-    """Gemini's function calls in OpenAI's shape. Gemini ids are optional, so one is minted."""
+    """Gemini's function calls in OpenAI's shape. Gemini ids are optional, so one is minted.
+
+    A thought signature rides on the call in `extra_content`, where Google's own OpenAI
+    endpoint puts it, so a client that echoes the assistant message returns it unchanged.
+    """
     parts = (candidate.get("content") or {}).get("parts") or []
     return [
         {
             "id": call.get("id") or f"call_{secrets.token_hex(8)}",
             "type": "function",
             "function": {"name": call["name"], "arguments": json.dumps(call.get("args") or {})},
+            **(
+                {"extra_content": {"google": {"thought_signature": part["thoughtSignature"]}}}
+                if part.get("thoughtSignature")
+                else {}
+            ),
         }
         for part in parts
         if isinstance(call := part.get("functionCall"), dict)
     ]
+
+
+def _signature(call: ToolCall) -> str | None:
+    google = (call.extra_content or {}).get("google")
+    signature = google.get("thought_signature") if isinstance(google, dict) else None
+    return signature if isinstance(signature, str) and signature else None
 
 
 def _finish(reason: str, called: bool, unknown: str | None) -> str | None:
@@ -71,10 +90,16 @@ def _parts(message: ChatMessage, names: dict[str, str]) -> list[dict[str, Any]]:
         name = names.get(message.tool_call_id or "", message.tool_call_id)
         return [{"functionResponse": {"name": name, "response": {"content": message.content}}}]
     parts: list[dict[str, Any]] = [{"text": message.content}] if message.content else []
-    for call in message.tool_calls or []:
+    for index, call in enumerate(message.tool_calls or []):
         names[call.id] = call.function.name
         args = json.loads(call.function.arguments or "{}")
-        parts.append({"functionCall": {"name": call.function.name, "args": args}})
+        part: dict[str, Any] = {"functionCall": {"name": call.function.name, "args": args}}
+        # The signature goes back on the part it came on. Gemini signs only the first call
+        # of a turn and requires that one, so an unsigned first call gets the stand-in.
+        signature = _signature(call) or (SKIP_SIGNATURE if index == 0 else None)
+        if signature:
+            part["thoughtSignature"] = signature
+        parts.append(part)
     return parts
 
 
