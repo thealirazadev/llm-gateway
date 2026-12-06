@@ -127,6 +127,7 @@ Adapters implement one interface: `translate_request`, `parse_response`, `transl
 | Usage | `usage.input_tokens` / `output_tokens` | `usageMetadata.promptTokenCount` / `candidatesTokenCount + thoughtsTokenCount` (thinking is billed as output; thought parts are never relayed) |
 | Streaming | `message_start` / `content_block_delta` / `message_delta` / `message_stop` -> OpenAI chunks | `streamGenerateContent?alt=sse` chunks -> OpenAI chunks |
 | Errors | `error.type` / `message` -> envelope | `error.status` / `message` -> envelope |
+| Tool calls | `tool_use` / `tool_result` blocks | `functionCall` / `functionResponse` parts; `thoughtSignature` <-> `tool_calls[].extra_content.google.thought_signature` |
 
 Unsupported params are dropped; anything not representable canonically is rejected at validation.
 

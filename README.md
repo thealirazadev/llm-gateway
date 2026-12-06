@@ -94,7 +94,9 @@ of provider, and token counts always come from what the provider reported, strea
 Tool calling works the same on every provider: send OpenAI `tools`, `tool_choice`, and tool
 turns, and get OpenAI `tool_calls` back, streamed as indexed deltas. The gateway translates to
 Anthropic `tool_use` blocks and Gemini function calling, and rejects malformed arguments before
-any route is tried. Agent turns are never served from or written to the cache
+any route is tried. Echo assistant messages back unchanged: a Gemini call can carry
+`extra_content.google.thought_signature`, as on Google's own OpenAI endpoint, and Gemini 3
+rejects a tool history without it. Agent turns are never served from or written to the cache
 (`X-LGW-Cache: bypass`).
 
 A public model name maps to one or more provider models through `model_routes`, tried in the

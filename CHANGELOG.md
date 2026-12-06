@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Fix: Gemini 3 tool calling. Gemini signs the first function call of each turn and rejects a
+  history without that signature, so the second step of any agent loop on Gemini 3 failed with
+  a 400. Calls now carry the signature in `extra_content.google.thought_signature` (Google's
+  OpenAI-compatible field), it is sent back on the part it came from, and an unsigned first call
+  (for example after failover from another provider) gets Google's skip value. OpenAI requests
+  never include the field.
 - Fix: a semantic cache hit now requires the same sampling parameters (`max_tokens`, `stop`,
   `temperature`, `top_p`) and system messages as the cached entry. Previously any paraphrase
   above the similarity threshold matched, so an answer truncated by a small `max_tokens`, or

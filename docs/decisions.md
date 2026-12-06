@@ -163,3 +163,12 @@ merged. Gemini matches a result to its call by function name, which only the cal
 the adapter recovers it from the history by call id. Arguments are redacted and restored like
 message text, per call when streamed. Agent turns bypass the response cache: the answer depends
 on tool definitions and results, and replaying a stale tool call could repeat a side effect.
+
+Gemini 3 signs the first function call of a turn and returns 400 if a later request drops the
+signature. The gateway keeps no conversation state, so the signature travels with the call in
+`extra_content.google.thought_signature`, the field Google's own OpenAI endpoint uses, which
+clients already preserve. It goes back on the part it came from. A first call with no signature,
+which is what a failover from OpenAI or Anthropic produces, gets Google's documented skip value,
+so a conversation can move to Gemini mid-run. Storing signatures server-side by call id would
+also work, but it would add a table and a lookup to every agent turn for state the client
+already holds.
