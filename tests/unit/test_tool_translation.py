@@ -3,6 +3,7 @@
 import json
 
 from app.providers.anthropic import PROVIDER as ANTHROPIC
+from app.providers.gemini import PROVIDER as GEMINI
 from app.schemas import ChatCompletionRequest
 
 CALL = {
@@ -158,4 +159,73 @@ async def test_anthropic_streamed_tool_use_becomes_indexed_deltas() -> None:
     }
     assert {call["index"] for call in calls} == {0}
     assert "".join(call["function"]["arguments"] for call in calls) == '{"city": "X"}'
+    assert events[-1].finish_reason == "tool_calls"
+
+
+def test_gemini_request_carries_declarations_calls_and_named_responses() -> None:
+    payload = GEMINI.build_call(REQUEST, "gemini").payload
+
+    assert payload["tools"] == [
+        {
+            "functionDeclarations": [
+                {
+                    "name": "get_weather",
+                    "description": "Current weather.",
+                    "parametersJsonSchema": {
+                        "type": "object",
+                        "properties": {"city": {"type": "string"}},
+                    },
+                }
+            ]
+        }
+    ]
+    assert payload["toolConfig"] == {"functionCallingConfig": {"mode": "ANY"}}
+    assert payload["contents"][1] == {
+        "role": "model",
+        "parts": [
+            {"text": "Checking."},
+            {"functionCall": {"name": "get_weather", "args": {"city": "Lahore"}}},
+            {"functionCall": {"name": "get_weather", "args": {}}},
+        ],
+    }
+    assert payload["contents"][2] == {
+        "role": "user",
+        "parts": [
+            {"functionResponse": {"name": "get_weather", "response": {"content": "31C"}}},
+            {"functionResponse": {"name": "get_weather", "response": {"content": "29C"}}},
+        ],
+    }
+
+
+def test_gemini_function_call_response_becomes_tool_calls() -> None:
+    result = GEMINI.parse_response(
+        {
+            "candidates": [
+                {
+                    "content": {"parts": [{"functionCall": {"name": "f", "args": {"a": 1}}}]},
+                    "finishReason": "STOP",
+                }
+            ],
+            "usageMetadata": {"promptTokenCount": 5, "candidatesTokenCount": 3},
+        },
+        "req",
+        "m",
+    )
+
+    choice = result.response.choices[0]
+    assert choice.finish_reason == "tool_calls"
+    assert choice.message.content is None
+    assert choice.message.tool_calls[0].id.startswith("call_")
+    assert json.loads(choice.message.tool_calls[0].function.arguments) == {"a": 1}
+
+
+async def test_gemini_streamed_function_calls_are_indexed_across_chunks() -> None:
+    def chunk(name: str, finish: str | None = None) -> dict:
+        candidate = {"content": {"parts": [{"functionCall": {"name": name, "args": {}}}]}}
+        return {"candidates": [candidate | ({"finishReason": finish} if finish else {})]}
+
+    events = await collect(GEMINI, chunk("a"), chunk("b", "STOP"))
+
+    calls = [call for event in events for call in event.tool_calls or []]
+    assert [(call["index"], call["function"]["name"]) for call in calls] == [(0, "a"), (1, "b")]
     assert events[-1].finish_reason == "tool_calls"
