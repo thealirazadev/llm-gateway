@@ -243,6 +243,9 @@ def _parse_effective_at(raw: str | None) -> datetime:
 def cmd_prices_add(args: argparse.Namespace) -> int:
     input_price = _parse_decimal(args.input, "--input")
     output_price = _parse_decimal(args.output, "--output")
+    cached_price = (
+        None if args.cached_input is None else _parse_decimal(args.cached_input, "--cached-input")
+    )
     effective_at = _parse_effective_at(args.effective_at)
     with session_scope() as session:
         price = Price(
@@ -250,6 +253,7 @@ def cmd_prices_add(args: argparse.Namespace) -> int:
             provider_model=args.model,
             input_usd_per_mtok=input_price,
             output_usd_per_mtok=output_price,
+            cached_input_usd_per_mtok=cached_price,
             effective_at=effective_at,
             created_at=utcnow(),
         )
@@ -261,9 +265,10 @@ def cmd_prices_add(args: argparse.Namespace) -> int:
             "warning: effective_at is in the past; existing request rows are not re-costed",
             file=sys.stderr,
         )
+    cached = "" if cached_price is None else f"cached=${_price_text(cached_price)}/Mtok "
     print(
         f"added price #{price_id}: {args.provider} {args.model} "
-        f"in=${_price_text(input_price)}/Mtok out=${_price_text(output_price)}/Mtok "
+        f"in=${_price_text(input_price)}/Mtok out=${_price_text(output_price)}/Mtok {cached}"
         f"effective {_iso(effective_at)}"
     )
     return EXIT_OK
@@ -287,14 +292,27 @@ def cmd_prices_list(args: argparse.Namespace) -> int:
             price.provider_model,
             _price_text(price.input_usd_per_mtok),
             _price_text(price.output_usd_per_mtok),
+            (
+                "-"
+                if price.cached_input_usd_per_mtok is None
+                else _price_text(price.cached_input_usd_per_mtok)
+            ),
             _iso(price.effective_at),
         ]
         for price in prices
     ]
     _print_table(
-        ["ID", "PROVIDER", "MODEL", "IN_PER_MTOK", "OUT_PER_MTOK", "EFFECTIVE_AT"],
+        [
+            "ID",
+            "PROVIDER",
+            "MODEL",
+            "IN_PER_MTOK",
+            "OUT_PER_MTOK",
+            "CACHED_PER_MTOK",
+            "EFFECTIVE_AT",
+        ],
         rows,
-        frozenset({3, 4}),
+        frozenset({3, 4, 5}),
     )
     return EXIT_OK
 
@@ -425,6 +443,11 @@ def build_parser() -> argparse.ArgumentParser:
     add_price.add_argument("model")
     add_price.add_argument("--input", required=True, help="USD per million input tokens")
     add_price.add_argument("--output", required=True, help="USD per million output tokens")
+    add_price.add_argument(
+        "--cached-input",
+        dest="cached_input",
+        help="USD per million prompt tokens served from the provider's cache (default: --input)",
+    )
     add_price.add_argument("--effective-at", dest="effective_at", help="ISO-8601, defaults to now")
     add_price.set_defaults(func=cmd_prices_add)
 

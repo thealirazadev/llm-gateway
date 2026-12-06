@@ -70,6 +70,8 @@ class Price(Base):
     provider_model: Mapped[str] = mapped_column(String(128), nullable=False)
     input_usd_per_mtok: Mapped[Decimal] = mapped_column(Numeric(12, 6), nullable=False)
     output_usd_per_mtok: Mapped[Decimal] = mapped_column(Numeric(12, 6), nullable=False)
+    # Prompt tokens the provider served from its cache. Null charges them at the input rate.
+    cached_input_usd_per_mtok: Mapped[Decimal | None] = mapped_column(Numeric(12, 6), nullable=True)
     effective_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow)
 
@@ -120,6 +122,8 @@ class Request(Base):
     cache_hit: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     prompt_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
     completion_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # The part of prompt_tokens the provider served from its prompt cache.
+    cached_prompt_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
     tokens_estimated: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     cost_usd: Mapped[Decimal] = mapped_column(Numeric(12, 6), nullable=False, default=Decimal("0"))
     price_id: Mapped[int | None] = mapped_column(ForeignKey("prices.id"), nullable=True)

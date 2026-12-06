@@ -38,10 +38,19 @@ def resolve_price(
     )
 
 
-def compute_cost(price: Price, prompt_tokens: int, completion_tokens: int) -> Decimal:
-    total = (Decimal(prompt_tokens) * Decimal(price.input_usd_per_mtok) / MILLION) + (
-        Decimal(completion_tokens) * Decimal(price.output_usd_per_mtok) / MILLION
-    )
+def compute_cost(
+    price: Price, prompt_tokens: int, completion_tokens: int, cached_prompt_tokens: int = 0
+) -> Decimal:
+    """Cached prompt tokens are part of prompt_tokens, as OpenAI and Gemini report them."""
+    cached = min(cached_prompt_tokens, prompt_tokens)
+    cached_rate = price.cached_input_usd_per_mtok
+    if cached_rate is None:
+        cached_rate = price.input_usd_per_mtok
+    total = (
+        Decimal(prompt_tokens - cached) * Decimal(price.input_usd_per_mtok)
+        + Decimal(cached) * Decimal(cached_rate)
+        + Decimal(completion_tokens) * Decimal(price.output_usd_per_mtok)
+    ) / MILLION
     return total.quantize(CENTS, rounding=ROUND_HALF_UP)
 
 

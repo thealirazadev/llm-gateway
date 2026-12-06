@@ -61,6 +61,16 @@ def test_compute_cost_uses_per_million_token_prices() -> None:
     assert compute_cost(price, 0, 0) == Decimal("0.000000")
 
 
+def test_cached_prompt_tokens_cost_the_cached_rate_when_one_is_set() -> None:
+    price = _price("2.00", "8.00", BASE)
+    assert compute_cost(price, 1_000_000, 0, cached_prompt_tokens=750_000) == Decimal("2.000000")
+
+    price.cached_input_usd_per_mtok = Decimal("0.50")
+    assert compute_cost(price, 1_000_000, 0, cached_prompt_tokens=750_000) == Decimal("0.875000")
+    # A provider that reports more cached tokens than prompt tokens is capped at the prompt.
+    assert compute_cost(price, 100, 0, cached_prompt_tokens=500) == Decimal("0.000050")
+
+
 def test_estimate_tokens_is_zero_for_empty_text() -> None:
     assert estimate_tokens("") == 0
     assert estimate_prompt_tokens([]) == REPLY_PRIMING_TOKENS
