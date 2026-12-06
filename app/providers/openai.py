@@ -95,6 +95,7 @@ class OpenAIProvider(Provider):
                 yield StreamEvent(
                     prompt_tokens=int(usage.get("prompt_tokens", 0)),
                     completion_tokens=int(usage.get("completion_tokens", 0)),
+                    cached_prompt_tokens=_cached_tokens(usage),
                 )
             for choice in payload.get("choices") or []:
                 delta = choice.get("delta") or {}
@@ -151,6 +152,7 @@ class OpenAIProvider(Provider):
             response=response,
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
+            cached_prompt_tokens=_cached_tokens(usage),
         )
 
     def translate_error(self, status_code: int, payload: dict[str, Any] | None) -> str:
@@ -161,3 +163,9 @@ class OpenAIProvider(Provider):
 
 
 PROVIDER = OpenAIProvider()
+
+
+def _cached_tokens(usage: dict[str, Any]) -> int:
+    """Prompt tokens OpenAI served from its automatic prompt cache; part of prompt_tokens."""
+    details = usage.get("prompt_tokens_details")
+    return int(details.get("cached_tokens") or 0) if isinstance(details, dict) else 0

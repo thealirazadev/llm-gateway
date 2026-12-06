@@ -117,6 +117,7 @@ class _StreamState:
     error_code: str | None = None
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
+    cached_prompt_tokens: int = 0
     # Deltas are collected and joined on read: `text += delta` on an attribute copies the whole
     # string every time, which turns a long stream quadratic.
     parts: list[str] = field(default_factory=list)
@@ -170,7 +171,9 @@ def _persist(
                 cost = Decimal("0")
                 price_id = None
             else:
-                cost = compute_cost(price, prompt_tokens, completion_tokens)
+                cost = compute_cost(
+                    price, prompt_tokens, completion_tokens, state.cached_prompt_tokens
+                )
                 price_id = price.id
             record_attempt(session, request_id, route, state.outcome, 200, latency_ms)
             session.execute(
@@ -182,6 +185,7 @@ def _persist(
                     provider_model=route.provider_model,
                     prompt_tokens=prompt_tokens,
                     completion_tokens=completion_tokens,
+                    cached_prompt_tokens=state.cached_prompt_tokens,
                     tokens_estimated=estimated,
                     cost_usd=cost,
                     price_id=price_id,
@@ -279,6 +283,8 @@ def stream_completion(
                     state.prompt_tokens = event.prompt_tokens
                 if event.completion_tokens is not None:
                     state.completion_tokens = event.completion_tokens
+                if event.cached_prompt_tokens is not None:
+                    state.cached_prompt_tokens = event.cached_prompt_tokens
                 if event.role is not None:
                     yield delta_frame(ChunkDelta(role=event.role))
                 if event.content:
