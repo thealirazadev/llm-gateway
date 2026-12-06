@@ -141,6 +141,15 @@ price row, it is finalized `ok` with `cost_usd = 0` and a `prices.missing` error
 failing a request the operator already paid for. Startup validation refuses to boot when a routed
 model has no price row, which makes that branch unreachable in practice.
 
+A price can carry a cached input rate. OpenAI and Gemini cache long prompt prefixes on their own
+and bill the cached part at a fraction of the input rate, so an agent that resends the same
+system prompt and tool list every turn would otherwise be costed several times over and hit its
+budget early. Both report cached tokens inside the prompt total, so cost is
+`(prompt - cached) * input + cached * cached_rate + completion * output`, and the cached count is
+stored on the request. A price without the rate charges cached tokens in full, which can only
+overstate. Anthropic caches only when a request asks for it, which the gateway does not pass
+through, so its counts are unchanged.
+
 ## 13. Secrets, input, and logs
 
 Virtual keys are stored only as a SHA-256 hash plus the last four characters; the CLI prints the

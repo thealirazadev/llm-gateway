@@ -53,7 +53,7 @@ uv sync                                   # install pinned dependencies
 cp .env.example .env                      # then set the provider keys you route to
 uv run alembic upgrade head               # create the schema
 uv run python -m app.cli keys create --name dev   # prints the key once
-uv run python -m app.cli prices add openai gpt-4.1-mini --input 0.40 --output 1.60
+uv run python -m app.cli prices add openai gpt-4.1-mini --input 0.40 --output 1.60 --cached-input 0.10
 uv run uvicorn app.main:app               # serves on http://127.0.0.1:8000
 ```
 

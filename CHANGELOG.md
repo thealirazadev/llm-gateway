@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Cached prompt tokens: OpenAI's and Gemini's automatic prompt-cache hits are recorded on each
+  request (`cached_prompt_tokens`, migration 0003) and costed at an optional cached rate,
+  `lgw prices add ... --cached-input USD_PER_MTOK`. Prices without it charge them in full.
 - Fix: Gemini 3 tool calling. Gemini signs the first function call of each turn and rejects a
   history without that signature, so the second step of any agent loop on Gemini 3 failed with
   a 400. Calls now carry the signature in `extra_content.google.thought_signature` (Google's
