@@ -88,6 +88,8 @@ class ProviderResult:
     prompt_tokens: int
     completion_tokens: int
     latency_ms: int = 0
+    # The part of prompt_tokens served from the provider's prompt cache.
+    cached_prompt_tokens: int = 0
     extra: dict[str, Any] = field(default_factory=dict)
 
 
@@ -107,6 +109,7 @@ class StreamEvent:
     finish_reason: str | None = None
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
+    cached_prompt_tokens: int | None = None
 
 
 class Provider(ABC):

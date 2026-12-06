@@ -218,7 +218,9 @@ def _commit_success(
             cost = Decimal("0")
             price_id = None
         else:
-            cost = compute_cost(price, result.prompt_tokens, result.completion_tokens)
+            cost = compute_cost(
+                price, result.prompt_tokens, result.completion_tokens, result.cached_prompt_tokens
+            )
             price_id = price.id
         session.execute(
             update(RequestRow)
@@ -229,6 +231,7 @@ def _commit_success(
                 provider_model=route.provider_model,
                 prompt_tokens=result.prompt_tokens,
                 completion_tokens=result.completion_tokens,
+                cached_prompt_tokens=result.cached_prompt_tokens,
                 cost_usd=cost,
                 price_id=price_id,
                 latency_ms=latency_ms,

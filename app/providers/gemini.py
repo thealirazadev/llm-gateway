@@ -261,6 +261,8 @@ class GeminiProvider(Provider):
             response=response,
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
+            # Implicit and explicit cache hits; already counted in promptTokenCount.
+            cached_prompt_tokens=int(usage.get("cachedContentTokenCount") or 0),
         )
 
     async def translate_stream(self, lines: AsyncIterator[str]) -> AsyncIterator[StreamEvent]:
@@ -310,6 +312,11 @@ class GeminiProvider(Provider):
                         int(usage["promptTokenCount"]) if "promptTokenCount" in usage else None
                     ),
                     completion_tokens=_output_tokens(usage),
+                    cached_prompt_tokens=(
+                        int(usage["cachedContentTokenCount"])
+                        if "cachedContentTokenCount" in usage
+                        else None
+                    ),
                 )
 
     def rejects_credentials(self, status_code: int, payload: dict[str, Any] | None) -> bool:
