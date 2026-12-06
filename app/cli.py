@@ -449,10 +449,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
-        set_engine(build_engine(args.db or get_settings().database_url))
+        engine = build_engine(args.db or get_settings().database_url)
     except (RuntimeError, SQLAlchemyError) as exc:
         _fail(str(exc))
         return EXIT_USAGE
+    set_engine(engine)
     try:
         return int(args.func(args))
     except SystemExit as exc:
@@ -460,6 +461,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     except SQLAlchemyError as exc:
         _fail(f"database error: {exc}")
         return EXIT_FAILURE
+    finally:
+        engine.dispose()
 
 
 if __name__ == "__main__":
