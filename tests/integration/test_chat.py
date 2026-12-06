@@ -105,7 +105,6 @@ async def test_unknown_model_returns_404(client: httpx.AsyncClient, api_key: str
 @pytest.mark.parametrize(
     "body",
     [
-        dict(BODY, tools=[{"type": "function"}]),
         dict(BODY, n=2),
         dict(BODY, frequency_penalty=1),
         {"model": "gpt-4.1-mini", "messages": [{"role": "user", "content": [{"type": "image"}]}]},

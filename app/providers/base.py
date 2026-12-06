@@ -102,6 +102,8 @@ class StreamEvent:
 
     role: str | None = None
     content: str | None = None
+    # Partial tool calls in OpenAI's delta shape, keyed by `index` across events.
+    tool_calls: list[dict[str, Any]] | None = None
     finish_reason: str | None = None
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
