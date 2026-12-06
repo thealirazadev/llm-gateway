@@ -126,8 +126,8 @@ curl -N http://127.0.0.1:8000/v1/chat/completions \
 
 - Usage is captured from the stream for every request, so cost is exact; the final usage chunk
   is forwarded to the client only when it sent `stream_options: {"include_usage": true}`.
-- A stream that ends without provider usage falls back to a character estimate and the audit
-  row is flagged `tokens_estimated`.
+- A stream that ends without provider usage falls back to a conservative local token estimate
+  (it errs high, never low) and the audit row is flagged `tokens_estimated`.
 - An upstream failure before the first byte is an ordinary JSON error. After the first byte the
   stream ends with one SSE error event and no `[DONE]`, and the tokens already generated are
   still costed.
