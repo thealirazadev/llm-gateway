@@ -88,8 +88,14 @@ format; the gateway translates the request, the response, the stream, and the er
 | `anthropic` | `ANTHROPIC_API_KEY` | Messages API | System messages hoisted to `system`; `max_tokens` is required upstream and falls back to `LGW_DEFAULT_MAX_OUTPUT_TOKENS`. |
 | `gemini` | `GEMINI_API_KEY` | `generateContent` | System messages hoisted to `systemInstruction`; the `assistant` role becomes `model`; sampling moves into `generationConfig`. |
 
-Finish reasons are normalised to `stop`, `length`, and `content_filter` regardless of provider,
-and token counts always come from what the provider reported, streams included.
+Finish reasons are normalised to `stop`, `length`, `tool_calls`, and `content_filter` regardless
+of provider, and token counts always come from what the provider reported, streams included.
+
+Tool calling works the same on every provider: send OpenAI `tools`, `tool_choice`, and tool
+turns, and get OpenAI `tool_calls` back, streamed as indexed deltas. The gateway translates to
+Anthropic `tool_use` blocks and Gemini function calling, and rejects malformed arguments before
+any route is tried. Agent turns are never served from or written to the cache
+(`X-LGW-Cache: bypass`).
 
 A public model name maps to one or more provider models through `model_routes`, tried in the
 order given. A timeout, connection failure, 5xx, 429, or a rejected provider key (401/403, or

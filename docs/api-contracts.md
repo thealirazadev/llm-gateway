@@ -36,7 +36,7 @@ OpenAI-compatible so existing SDKs raise their native exception types:
 |---|---|---|---|
 | 401 | `invalid_api_key` | `invalid_request_error` | Missing/unknown/revoked virtual key. |
 | 404 | `model_not_found` | `invalid_request_error` | No active route for the requested model. |
-| 400 | `unsupported_parameter` | `invalid_request_error` | `tools`, image content, `n > 1`, or unknown fields. |
+| 400 | `unsupported_parameter` | `invalid_request_error` | Image content, `n > 1`, or unknown fields. |
 | 400 | `invalid_request` | `invalid_request_error` | Malformed JSON or schema violation (message names the field). |
 | 400 | `upstream_rejected` | `invalid_request_error` | The winning provider returned a non-429 4xx other than 401/403; upstream message included. A 401/403, or Gemini's 400 with reason `API_KEY_INVALID` (the gateway's provider key was rejected), fails over and, if no route answers, returns 502 `upstream_error` without the provider message. |
 | 413 | `payload_too_large` | `invalid_request_error` | Body exceeds `LGW_MAX_BODY_KB`. |
@@ -102,7 +102,7 @@ canonical OpenAI value regardless of provider (`stop`, `length`, `content_filter
 |---|---|
 | `X-LGW-Request-Id` | ULID; audit row primary key; quote it in support requests. |
 | `X-LGW-Provider` | `openai` \| `anthropic` \| `gemini`; absent on cache hits and pre-route errors. |
-| `X-LGW-Cache` | `hit` \| `miss` \| `off` (key not opted in). |
+| `X-LGW-Cache` | `hit` \| `miss` \| `off` (key not opted in) \| `bypass` (tool turn on an opted-in key). |
 
 ### Streaming (`"stream": true`)
 

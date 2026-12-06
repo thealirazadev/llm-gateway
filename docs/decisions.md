@@ -150,3 +150,16 @@ dropped, and the body size limit is enforced before parsing. Outbound calls go o
 provider base URLs pinned in `app/config.py`, never to URLs taken from request content. Logs are
 JSON lines with a request id and never contain prompt or response bodies, PII values,
 placeholder maps, raw virtual keys, or provider keys.
+
+## 14. Tool calling is translated, validated once, and never cached
+
+Agents are the main reason teams put a gateway in front of several providers, so tool calls use
+the OpenAI shape end to end and each adapter translates it: Anthropic `tool_use`/`tool_result`
+blocks, Gemini `functionCall`/`functionResponse` parts. Tool arguments are parsed at the edge,
+before any route is tried, because two providers need them as objects: a call only one route
+could translate would make failover depend on which provider happened to answer. Both
+providers want the results of parallel calls in one turn, so consecutive turns of one role are
+merged. Gemini matches a result to its call by function name, which only the call carries, so
+the adapter recovers it from the history by call id. Arguments are redacted and restored like
+message text, per call when streamed. Agent turns bypass the response cache: the answer depends
+on tool definitions and results, and replaying a stale tool call could repeat a side effect.
