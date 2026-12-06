@@ -119,6 +119,7 @@ class OpenAIProvider(Provider):
         usage = payload.get("usage") or {}
         prompt_tokens = int(usage.get("prompt_tokens", 0))
         completion_tokens = int(usage.get("completion_tokens", 0))
+        cached_tokens = _cached_tokens(usage)
         response = ChatCompletionResponse.model_validate(
             {
                 "id": f"chatcmpl-{request_id}",
@@ -143,6 +144,9 @@ class OpenAIProvider(Provider):
                     "total_tokens": int(
                         usage.get("total_tokens", prompt_tokens + completion_tokens)
                     ),
+                    "prompt_tokens_details": (
+                        {"cached_tokens": cached_tokens} if cached_tokens else None
+                    ),
                 },
             }
         )
@@ -152,7 +156,7 @@ class OpenAIProvider(Provider):
             response=response,
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
-            cached_prompt_tokens=_cached_tokens(usage),
+            cached_prompt_tokens=cached_tokens,
         )
 
     def translate_error(self, status_code: int, payload: dict[str, Any] | None) -> str:

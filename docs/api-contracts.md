@@ -93,7 +93,10 @@ in the response.
 ```
 
 `id` is `chatcmpl-` + the gateway request ULID, identical to `X-LGW-Request-Id`. `usage` is
-provider-reported; on a cache hit it is the stored entry's usage. `finish_reason` is the
+provider-reported; on a cache hit it is the stored entry's usage. When OpenAI or Gemini served
+part of the prompt from its own prompt cache, `usage` also carries
+`"prompt_tokens_details": {"cached_tokens": N}` (included in `prompt_tokens`, as in OpenAI's
+responses; the streamed usage chunk carries it too). `finish_reason` is the
 canonical OpenAI value regardless of provider (`stop`, `length`, `content_filter`).
 
 ### Response headers (every completion response, success or error)

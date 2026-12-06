@@ -305,12 +305,7 @@ def stream_completion(
             if include_usage:
                 prompt_tokens, completion_tokens, _ = _resolve_usage(state, body)
                 yield frame(
-                    [],
-                    Usage(
-                        prompt_tokens=prompt_tokens,
-                        completion_tokens=completion_tokens,
-                        total_tokens=prompt_tokens + completion_tokens,
-                    ),
+                    [], Usage.of(prompt_tokens, completion_tokens, state.cached_prompt_tokens)
                 )
             yield SSE_DONE
             state.status = "ok"

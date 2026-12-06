@@ -127,3 +127,61 @@ async def test_gemini_streamed_cached_tokens_cost_the_cached_rate(
 
     assert response.status_code == 200
     assert recorded() == (128, Decimal("0.000189"))
+
+
+async def test_the_response_reports_cached_tokens_the_way_openai_does(
+    client: httpx.AsyncClient, api_key: str, seed_route, seed_price, upstream
+) -> None:
+    seed_route()
+    seed_price()
+    upstream(lambda request: httpx.Response(200, json=openai_response() | {"usage": OPENAI_USAGE}))
+
+    response = await client.post("/v1/chat/completions", headers=auth(api_key), json=BODY)
+
+    assert response.json()["usage"]["prompt_tokens_details"] == {"cached_tokens": 128}
+
+
+async def test_the_streamed_usage_chunk_reports_cached_tokens(
+    client: httpx.AsyncClient, api_key: str, seed_route, seed_price, upstream
+) -> None:
+    seed_route(model="gemini-flash", provider="gemini", provider_model="gemini-2.5-flash")
+    seed_price(provider="gemini", provider_model="gemini-2.5-flash")
+    upstream(
+        sse_upstream(
+            json.dumps(
+                {
+                    "candidates": [GEMINI_CANDIDATE | {"finishReason": "STOP"}],
+                    "usageMetadata": GEMINI_USAGE,
+                }
+            )
+        )
+    )
+
+    body = dict(BODY, model="gemini-flash", stream=True, stream_options={"include_usage": True})
+    response = await client.post("/v1/chat/completions", headers=auth(api_key), json=body)
+
+    usage = [
+        json.loads(line[6:])["usage"]
+        for line in response.text.splitlines()
+        if line.startswith("data: {") and '"usage"' in line
+    ]
+    assert usage == [
+        {
+            "prompt_tokens": 184,
+            "completion_tokens": 96,
+            "total_tokens": 280,
+            "prompt_tokens_details": {"cached_tokens": 128},
+        }
+    ]
+
+
+async def test_usage_without_cache_hits_has_no_details(
+    client: httpx.AsyncClient, api_key: str, seed_route, seed_price, upstream
+) -> None:
+    seed_route()
+    seed_price()
+    upstream(lambda request: httpx.Response(200, json=openai_response()))
+
+    response = await client.post("/v1/chat/completions", headers=auth(api_key), json=BODY)
+
+    assert "prompt_tokens_details" not in response.json()["usage"]
