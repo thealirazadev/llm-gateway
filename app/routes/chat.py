@@ -38,12 +38,14 @@ from app.schemas import (
     ChatCompletionChunk,
     ChatCompletionRequest,
     ChatCompletionResponse,
+    ChatMessage,
     Choice,
     ChunkChoice,
     ChunkDelta,
     ResponseMessage,
     Usage,
     chunk_json,
+    prompt_parts,
     prompt_text,
     validate_supported,
 )
@@ -84,10 +86,27 @@ async def _parse_request(request: Request) -> ChatCompletionRequest:
 def _redact(body: ChatCompletionRequest) -> tuple[ChatCompletionRequest, Redactor]:
     """Redact every message before anything else sees the prompt; the map stays in memory."""
     redactor = Redactor()
-    messages = [
-        message.model_copy(update={"content": redactor.redact(message.content)})
-        for message in body.messages
-    ]
+
+    def redact_message(message: ChatMessage) -> ChatMessage:
+        update: dict[str, Any] = {}
+        if isinstance(message.content, str):
+            update["content"] = redactor.redact(message.content)
+        if message.tool_calls:
+            # Arguments are JSON text, and no placeholder contains a quote or a backslash,
+            # so redacting the raw string keeps it valid JSON.
+            update["tool_calls"] = [
+                call.model_copy(
+                    update={
+                        "function": call.function.model_copy(
+                            update={"arguments": redactor.redact(call.function.arguments)}
+                        )
+                    }
+                )
+                for call in message.tool_calls
+            ]
+        return message.model_copy(update=update)
+
+    messages = [redact_message(message) for message in body.messages]
     return body.model_copy(update={"messages": messages}), redactor
 
 
@@ -118,7 +137,7 @@ def _estimate_budget(
     if not routes:
         return None
 
-    prompt_tokens = estimate_prompt_tokens(message.content for message in body.messages)
+    prompt_tokens = estimate_prompt_tokens(prompt_parts(body))
     output_tokens = body.max_tokens or get_settings().lgw_default_max_output_tokens
 
     # Get prices for all routes and use the highest.
@@ -380,9 +399,12 @@ async def chat_completions(
     request_id: str = request.state.request_id
     routes = await run_db(_open_request, request_id, key, body, redactor.count)
 
-    cache_state = "miss" if key.cache_enabled else "off"
+    # A tool call depends on tool definitions and on results the gateway never sees again, so
+    # agent turns bypass the cache: replaying one could repeat a side effect.
+    cacheable = key.cache_enabled and not body.uses_tools
+    cache_state = "miss" if cacheable else ("bypass" if key.cache_enabled else "off")
     started = time.perf_counter()
-    cached = _CacheContext(key, body) if key.cache_enabled else None
+    cached = _CacheContext(key, body) if cacheable else None
     if cached is not None:
         try:
             hit = await cached.find(redactor.placeholders)
@@ -470,6 +492,9 @@ async def chat_completions(
             message = choice.get("message") or {}
             if message.get("content"):
                 message["content"] = restore(message["content"], redactor.placeholders)
+            for call in message.get("tool_calls") or []:
+                function = call["function"]
+                function["arguments"] = restore(function["arguments"], redactor.placeholders)
     return JSONResponse(
         content=content,
         headers={"X-LGW-Provider": route.provider, "X-LGW-Cache": cache_state},

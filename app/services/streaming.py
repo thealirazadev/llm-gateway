@@ -39,6 +39,7 @@ from app.schemas import (
     ChunkDelta,
     Usage,
     chunk_json,
+    prompt_parts,
 )
 from app.services.budget import finalizable_request, settle_request
 from app.services.cache import CachedAnswer
@@ -134,7 +135,7 @@ def _resolve_usage(state: _StreamState, body: ChatCompletionRequest) -> tuple[in
     prompt_tokens = (
         state.prompt_tokens
         if state.prompt_tokens is not None
-        else estimate_prompt_tokens(message.content for message in body.messages)
+        else estimate_prompt_tokens(prompt_parts(body))
     )
     completion_tokens = (
         state.completion_tokens
@@ -224,6 +225,8 @@ def stream_completion(
     """Relay an open upstream stream as OpenAI chunks and account for it exactly once."""
     state = _StreamState()
     buffer = RestorationBuffer(placeholders or {})
+    # Each tool call's arguments stream separately, so each gets its own restoration buffer.
+    tool_buffers: dict[int, RestorationBuffer] = {}
     created = int(time.time())
     include_usage = bool(body.stream_options and body.stream_options.include_usage)
 
@@ -239,6 +242,29 @@ def stream_completion(
 
     def delta_frame(delta: ChunkDelta, finish_reason: str | None = None) -> bytes:
         return frame([ChunkChoice(index=0, delta=delta, finish_reason=finish_reason)])
+
+    def restore_call(call: dict) -> dict:
+        function = call.get("function") or {}
+        arguments = function.get("arguments")
+        if not arguments:
+            return call
+        state.parts.append(arguments)
+        pending = tool_buffers.setdefault(call["index"], RestorationBuffer(placeholders or {}))
+        return {**call, "function": {**function, "arguments": pending.push(arguments)}}
+
+    def flush() -> list[bytes]:
+        frames = []
+        tail = buffer.flush()
+        if tail:
+            frames.append(delta_frame(ChunkDelta(content=tail)))
+        tails = [
+            {"index": index, "function": {"arguments": tail}}
+            for index, pending in sorted(tool_buffers.items())
+            if (tail := pending.flush())
+        ]
+        if tails:
+            frames.append(delta_frame(ChunkDelta(tool_calls=tails)))
+        return frames
 
     def error_frame(message: str | None) -> bytes:
         error = upstream_error(message) if message else upstream_error()
@@ -260,15 +286,16 @@ def stream_completion(
                     released = buffer.push(event.content)
                     if released:
                         yield delta_frame(ChunkDelta(content=released))
+                if event.tool_calls:
+                    calls = [restore_call(call) for call in event.tool_calls]
+                    yield delta_frame(ChunkDelta(tool_calls=calls))
                 if event.finish_reason is not None:
                     state.finish_reason = event.finish_reason
-                    tail = buffer.flush()
-                    if tail:
-                        yield delta_frame(ChunkDelta(content=tail))
+                    for item in flush():
+                        yield item
                     yield delta_frame(ChunkDelta(), finish_reason=event.finish_reason)
-            tail = buffer.flush()
-            if tail:
-                yield delta_frame(ChunkDelta(content=tail))
+            for item in flush():
+                yield item
             if include_usage:
                 prompt_tokens, completion_tokens, _ = _resolve_usage(state, body)
                 yield frame(

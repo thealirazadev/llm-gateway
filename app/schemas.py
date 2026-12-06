@@ -4,11 +4,46 @@ internal representation; providers translate to and from these models."""
 import json
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_serializer
 
-from app.errors import unsupported_parameter
+from app.errors import invalid_request, unsupported_parameter
 
-Role = Literal["system", "user", "assistant"]
+Role = Literal["system", "user", "assistant", "tool"]
+
+
+class FunctionCall(BaseModel):
+    name: str
+    # A JSON object serialized as a string, exactly as OpenAI sends and expects it.
+    arguments: str
+
+
+class ToolCall(BaseModel):
+    id: str
+    type: Literal["function"] = "function"
+    function: FunctionCall
+
+
+class FunctionDefinition(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+    description: str | None = None
+    parameters: dict[str, Any] | None = None
+
+
+class Tool(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    type: Literal["function"]
+    function: FunctionDefinition
+
+
+class NamedToolChoice(BaseModel):
+    type: Literal["function"]
+    function: dict[Literal["name"], str]
+
+
+ToolChoice = Literal["none", "auto", "required"] | NamedToolChoice
 
 
 class ChatMessage(BaseModel):
@@ -17,7 +52,10 @@ class ChatMessage(BaseModel):
     role: Role
     # Typed loosely so image content parts can be rejected as an unsupported parameter
     # rather than as a schema violation.
-    content: Any
+    content: Any = None
+    name: str | None = None
+    tool_calls: list[ToolCall] | None = None
+    tool_call_id: str | None = None
 
 
 class StreamOptions(BaseModel):
@@ -37,9 +75,17 @@ class ChatCompletionRequest(BaseModel):
     top_p: float | None = Field(default=None, ge=0, le=1)
     max_tokens: int | None = Field(default=None, gt=0)
     stop: str | list[str] | None = None
-    # Declared so they can be rejected with the documented code instead of extra_forbidden.
+    tools: list[Tool] | None = None
+    tool_choice: ToolChoice | None = None
+    parallel_tool_calls: bool | None = None
+    # Declared so it can be rejected with the documented code instead of extra_forbidden.
     n: int | None = None
-    tools: list[Any] | None = None
+
+    @property
+    def uses_tools(self) -> bool:
+        return bool(self.tools) or any(
+            message.role == "tool" or message.tool_calls for message in self.messages
+        )
 
 
 class Usage(BaseModel):
@@ -51,6 +97,14 @@ class Usage(BaseModel):
 class ResponseMessage(BaseModel):
     role: str
     content: str | None = None
+    tool_calls: list[ToolCall] | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_absent_tool_calls(self, handler: Any) -> dict[str, Any]:
+        data: dict[str, Any] = handler(self)
+        if data.get("tool_calls") is None:
+            data.pop("tool_calls", None)
+        return data
 
 
 class Choice(BaseModel):
@@ -71,6 +125,8 @@ class ChatCompletionResponse(BaseModel):
 class ChunkDelta(BaseModel):
     role: str | None = None
     content: str | None = None
+    # OpenAI's partial tool call shape: {"index", "id"?, "type"?, "function": {...}}.
+    tool_calls: list[dict[str, Any]] | None = None
 
 
 class ChunkChoice(BaseModel):
@@ -115,17 +171,53 @@ def chunk_json(chunk: ChatCompletionChunk) -> str:
 
 
 def validate_supported(body: ChatCompletionRequest) -> None:
-    """Reject the documented non-goals: tools, n > 1, and non-text content parts."""
-    if body.tools:
-        raise unsupported_parameter("Unsupported parameter: 'tools' is not supported.")
+    """Reject the documented non-goals (n > 1, non-text content parts) and malformed tool use.
+
+    Tool arguments are checked here, once, because two of the three providers take them as a
+    parsed object: a call that only one route could translate would fail over unpredictably.
+    """
     if body.n is not None and body.n != 1:
         raise unsupported_parameter("Unsupported parameter: 'n' must be 1.")
+    if isinstance(body.tool_choice, NamedToolChoice):
+        names = {tool.function.name for tool in body.tools or []}
+        if body.tool_choice.function.get("name") not in names:
+            raise invalid_request("'tool_choice' names a function that is not in 'tools'.")
     for index, message in enumerate(body.messages):
-        if not isinstance(message.content, str):
-            raise unsupported_parameter(
-                f"Unsupported parameter: 'messages.{index}.content' must be a string."
+        field = f"messages.{index}"
+        if message.tool_calls and message.role != "assistant":
+            raise invalid_request(f"'{field}.tool_calls' is only valid on assistant messages.")
+        if (message.role == "tool") != (message.tool_call_id is not None):
+            raise invalid_request(
+                f"'{field}.tool_call_id' is required on, and only on, tool messages."
             )
+        content_optional = message.role == "assistant" and bool(message.tool_calls)
+        if not isinstance(message.content, str) and not (
+            content_optional and message.content is None
+        ):
+            raise unsupported_parameter(
+                f"Unsupported parameter: '{field}.content' must be a string."
+            )
+        for call in message.tool_calls or []:
+            try:
+                arguments = json.loads(call.function.arguments or "{}")
+            except ValueError:
+                arguments = None
+            if not isinstance(arguments, dict):
+                raise invalid_request(
+                    f"'{field}.tool_calls' arguments for '{call.id}' must be a JSON object."
+                )
+
+
+def prompt_parts(body: ChatCompletionRequest) -> list[str]:
+    """Every piece of text the provider is billed for reading: messages, calls, and tools."""
+    parts = [message.content for message in body.messages if message.content]
+    for message in body.messages:
+        for call in message.tool_calls or []:
+            parts.append(f"{call.function.name}({call.function.arguments})")
+    for tool in body.tools or []:
+        parts.append(tool.function.model_dump_json(exclude_none=True))
+    return parts
 
 
 def prompt_text(body: ChatCompletionRequest) -> str:
-    return "\n".join(str(message.content) for message in body.messages)
+    return "\n".join(prompt_parts(body))

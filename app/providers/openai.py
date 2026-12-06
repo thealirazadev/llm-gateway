@@ -43,13 +43,17 @@ class OpenAIProvider(Provider):
         payload: dict[str, Any] = {
             "model": provider_model,
             "messages": [
-                {"role": message.role, "content": message.content} for message in body.messages
+                message.model_dump(exclude_none=True, exclude={"content"})
+                | {"content": message.content}
+                for message in body.messages
             ],
         }
-        for field_name in ("temperature", "top_p", "stop"):
+        if body.tools:
+            payload["tools"] = [tool.model_dump(exclude_none=True) for tool in body.tools]
+        for field_name in ("temperature", "top_p", "stop", "tool_choice", "parallel_tool_calls"):
             value = getattr(body, field_name)
             if value is not None:
-                payload[field_name] = value
+                payload[field_name] = value.model_dump() if hasattr(value, "model_dump") else value
         # The budget hold assumes the completion is capped at max_tokens, or the configured
         # default when the client sent none, so the cap is always sent upstream: without it
         # the model may generate up to its own limit and blow far past the reservation.
@@ -93,9 +97,15 @@ class OpenAIProvider(Provider):
                 event = StreamEvent(
                     role=delta.get("role"),
                     content=delta.get("content"),
+                    tool_calls=delta.get("tool_calls") or None,
                     finish_reason=choice.get("finish_reason"),
                 )
-                if event.role or event.content is not None or event.finish_reason:
+                if (
+                    event.role
+                    or event.content is not None
+                    or event.tool_calls
+                    or event.finish_reason
+                ):
                     yield event
 
     def parse_response(
@@ -116,6 +126,7 @@ class OpenAIProvider(Provider):
                         "message": {
                             "role": choice.get("message", {}).get("role", "assistant"),
                             "content": choice.get("message", {}).get("content"),
+                            "tool_calls": choice.get("message", {}).get("tool_calls"),
                         },
                         "finish_reason": choice.get("finish_reason"),
                     }
