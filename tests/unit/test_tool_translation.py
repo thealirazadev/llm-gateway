@@ -4,6 +4,7 @@ import json
 
 from app.providers.anthropic import PROVIDER as ANTHROPIC
 from app.providers.gemini import PROVIDER as GEMINI
+from app.providers.openai import PROVIDER as OPENAI
 from app.schemas import ChatCompletionRequest
 
 CALL = {
@@ -184,7 +185,11 @@ def test_gemini_request_carries_declarations_calls_and_named_responses() -> None
         "role": "model",
         "parts": [
             {"text": "Checking."},
-            {"functionCall": {"name": "get_weather", "args": {"city": "Lahore"}}},
+            {
+                "functionCall": {"name": "get_weather", "args": {"city": "Lahore"}},
+                # History Gemini did not sign gets Google's documented stand-in on its first call.
+                "thoughtSignature": "skip_thought_signature_validator",
+            },
             {"functionCall": {"name": "get_weather", "args": {}}},
         ],
     }
@@ -229,3 +234,60 @@ async def test_gemini_streamed_function_calls_are_indexed_across_chunks() -> Non
     calls = [call for event in events for call in event.tool_calls or []]
     assert [(call["index"], call["function"]["name"]) for call in calls] == [(0, "a"), (1, "b")]
     assert events[-1].finish_reason == "tool_calls"
+
+
+def _signed_request(signature: str) -> ChatCompletionRequest:
+    """REQUEST with a signature echoed on its first call, as a client returns it."""
+    body = REQUEST.model_dump(exclude_none=True)
+    body["messages"][2]["tool_calls"][0]["extra_content"] = {
+        "google": {"thought_signature": signature}
+    }
+    return ChatCompletionRequest.model_validate(body)
+
+
+def test_gemini_thought_signature_comes_back_on_the_call_it_signed() -> None:
+    result = GEMINI.parse_response(
+        {
+            "candidates": [
+                {
+                    "content": {
+                        "parts": [
+                            {"functionCall": {"name": "f", "args": {}}, "thoughtSignature": "c2ln"},
+                            {"functionCall": {"name": "g", "args": {}}},
+                        ]
+                    },
+                    "finishReason": "STOP",
+                }
+            ],
+        },
+        "req",
+        "m",
+    )
+
+    first, second = result.response.model_dump()["choices"][0]["message"]["tool_calls"]
+    assert first["extra_content"] == {"google": {"thought_signature": "c2ln"}}
+    # Gemini signs only the first of parallel calls; the others carry nothing extra.
+    assert "extra_content" not in second
+
+
+def test_gemini_echoed_signature_goes_back_on_its_part() -> None:
+    parts = GEMINI.build_call(_signed_request("c2ln"), "gemini").payload["contents"][1]["parts"]
+
+    assert parts[1]["thoughtSignature"] == "c2ln"
+    assert "thoughtSignature" not in parts[2]
+
+
+async def test_gemini_streamed_call_carries_its_signature() -> None:
+    part = {"functionCall": {"name": "f", "args": {}}, "thoughtSignature": "c2ln"}
+    events = await collect(
+        GEMINI, {"candidates": [{"content": {"parts": [part]}, "finishReason": "STOP"}]}
+    )
+
+    calls = [call for event in events for call in event.tool_calls or []]
+    assert calls[0]["extra_content"] == {"google": {"thought_signature": "c2ln"}}
+
+
+def test_openai_never_receives_gemini_state() -> None:
+    payload = OPENAI.build_call(_signed_request("c2ln"), "gpt").payload
+
+    assert all("extra_content" not in call for call in payload["messages"][2]["tool_calls"])

@@ -21,6 +21,17 @@ class ToolCall(BaseModel):
     id: str
     type: Literal["function"] = "function"
     function: FunctionCall
+    # Provider state a client must echo back unchanged, in Google's OpenAI-compatible shape:
+    # {"google": {"thought_signature": "..."}}. Gemini 3 rejects a tool-calling history
+    # that drops the signature of a call it made.
+    extra_content: dict[str, Any] | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_absent_extra_content(self, handler: Any) -> dict[str, Any]:
+        data: dict[str, Any] = handler(self)
+        if data.get("extra_content") is None:
+            data.pop("extra_content", None)
+        return data
 
 
 class FunctionDefinition(BaseModel):
