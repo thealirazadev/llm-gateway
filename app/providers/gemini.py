@@ -24,7 +24,13 @@ from app.providers.base import (
     StreamEvent,
     sse_data,
 )
-from app.schemas import ChatCompletionRequest, ChatCompletionResponse, ChatMessage, ToolCall
+from app.schemas import (
+    ChatCompletionRequest,
+    ChatCompletionResponse,
+    ChatMessage,
+    ToolCall,
+    Usage,
+)
 
 FINISH_REASONS = {
     "STOP": "stop",
@@ -227,6 +233,8 @@ class GeminiProvider(Provider):
         usage = payload.get("usageMetadata") or {}
         prompt_tokens = int(usage.get("promptTokenCount", 0))
         completion_tokens = _output_tokens(usage) or 0
+        # Implicit and explicit cache hits; already counted in promptTokenCount.
+        cached_tokens = int(usage.get("cachedContentTokenCount") or 0)
         text = _text_of(candidates[0])
         tool_calls = _tool_calls(candidates[0])
         response = ChatCompletionResponse.model_validate(
@@ -250,19 +258,14 @@ class GeminiProvider(Provider):
                         ),
                     }
                 ],
-                "usage": {
-                    "prompt_tokens": prompt_tokens,
-                    "completion_tokens": completion_tokens,
-                    "total_tokens": prompt_tokens + completion_tokens,
-                },
+                "usage": Usage.of(prompt_tokens, completion_tokens, cached_tokens),
             }
         )
         return ProviderResult(
             response=response,
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
-            # Implicit and explicit cache hits; already counted in promptTokenCount.
-            cached_prompt_tokens=int(usage.get("cachedContentTokenCount") or 0),
+            cached_prompt_tokens=cached_tokens,
         )
 
     async def translate_stream(self, lines: AsyncIterator[str]) -> AsyncIterator[StreamEvent]:
