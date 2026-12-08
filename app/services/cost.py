@@ -16,7 +16,8 @@ from sqlalchemy.orm import Session
 from app.models import Price, utcnow
 
 MILLION = Decimal("1000000")
-CENTS = Decimal("0.000001")
+# Every stored amount of money has 6 decimal places.
+MICRO_USD = Decimal("0.000001")
 
 
 def resolve_price(
@@ -64,7 +65,7 @@ def compute_cost(
         + Decimal(written) * Decimal(write_rate)
         + Decimal(completion_tokens) * Decimal(price.output_usd_per_mtok)
     ) / MILLION
-    return total.quantize(CENTS, rounding=ROUND_HALF_UP)
+    return total.quantize(MICRO_USD, rounding=ROUND_HALF_UP)
 
 
 # Chat formats wrap every message in role and delimiter tokens (OpenAI documents 3 per

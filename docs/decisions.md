@@ -60,6 +60,18 @@ moves the swept reservation from `released` to `committed` once, adds the actual
 `spent_usd` without touching `reserved_usd` (the sweep already refunded the hold), and writes the
 outcome over the `failed(swept)` row, which keeps `spent_usd == SUM(requests.cost_usd)`.
 
+Money columns are `numeric(12,6)`, which SQLite stores as 8-byte floats; SQLAlchemy reads them
+back as `Decimal` rounded to 6 places. Every amount written is a whole number of micro-dollars:
+costs are rounded when computed, and holds are rounded up when reserved (an unrounded hold was
+added to `reserved_usd` in full but taken off as its rounded stored amount, which left a
+remainder of up to $0.0000005 per request; migration 0005 recomputes `reserved_usd` from the
+held reservations once). What remains is float error in the running `spent_usd + cost` sums,
+measured at $0.000000004 after 2,000,000 requests, far below the 6th decimal that budgets,
+`usage --verify` and reports work at. Moving to integer micro-dollar columns was considered and
+not done: it would change the stored value of every money column by a factor of 1,000,000 under
+the same column names, so any dashboard or script reading the database directly would silently
+report wrong amounts, for no gain at the volumes a single SQLite file serves.
+
 ## 6. Over budget is 429 `insufficient_quota`
 
 A rejected reservation returns 429 with `error.type: "insufficient_quota"` rather than 402.

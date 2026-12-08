@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Fix: budget holds are rounded up to whole micro-dollars. A finer hold was added to a key's
+  `reserved_usd` in full but released as its rounded stored amount, so almost every request left
+  up to $0.0000005 reserved for the rest of the month. Migration 0005 recomputes `reserved_usd`
+  from the holds still open.
 - `cache_control` (Anthropic's prompt-cache breakpoint, `{"type": "ephemeral"}` with an optional
   `ttl` of `5m` or `1h`) is accepted on a message or a tool and passed to Anthropic on that
   message or tool, so Anthropic routes can cache long system prompts, documents and tool lists.

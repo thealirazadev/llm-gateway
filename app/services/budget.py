@@ -6,7 +6,7 @@ and sweep all guard on state = 'held' so exactly one transition wins.
 """
 
 from datetime import datetime, timedelta
-from decimal import Decimal
+from decimal import ROUND_CEILING, Decimal
 
 from sqlalchemy import ColumnElement, and_, exists, or_, select, update
 from sqlalchemy.dialects.sqlite import insert
@@ -17,6 +17,7 @@ from app.db import session_scope
 from app.logging import get_logger
 from app.models import BudgetPeriod, Reservation, utcnow
 from app.models import Request as RequestRow
+from app.services.cost import MICRO_USD
 
 logger = get_logger(__name__)
 
@@ -53,6 +54,10 @@ def reserve(
     """
     if limit_usd is None:
         return None
+    # Money is stored to 6 decimal places. A finer hold would be added to reserved_usd in full
+    # but taken off as its stored, rounded amount, leaving a remainder behind on every request.
+    # Rounding up keeps the hold from ever undercounting.
+    estimate_usd = estimate_usd.quantize(MICRO_USD, rounding=ROUND_CEILING)
 
     now = utcnow()
     period = _period_string(now)
