@@ -67,6 +67,10 @@ def _parse_decimal(raw: str, field: str) -> Decimal:
     except InvalidOperation:
         _fail(f"{field} must be a number, got '{raw}'")
         raise SystemExit(EXIT_USAGE) from None
+    if not value.is_finite():
+        # Decimal accepts NaN and Infinity; stored, either breaks every later listing.
+        _fail(f"{field} must be a finite number, got '{raw}'")
+        raise SystemExit(EXIT_USAGE)
     if value < 0:
         _fail(f"{field} must not be negative")
         raise SystemExit(EXIT_USAGE)

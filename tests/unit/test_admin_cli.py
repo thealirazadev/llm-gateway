@@ -43,6 +43,27 @@ def test_duplicate_names_and_bad_budgets_are_rejected(lgw) -> None:
     assert lgw("keys", "set-budget", "missing", "5")[0] == 1
 
 
+@pytest.mark.parametrize("value", ["NaN", "sNaN", "Infinity", "inf"])
+def test_non_finite_amounts_are_usage_errors_and_store_nothing(lgw, value: str) -> None:
+    # An infinite budget or price used to be stored, after which `keys list` and
+    # `prices list` crashed on every run; NaN crashed the command itself.
+    lgw("keys", "create", "--name", "app")
+    assert lgw("keys", "create", "--name", "b", "--budget", value)[0] == 2
+    assert lgw("keys", "set-budget", "app", value)[0] == 2
+    assert lgw("prices", "add", "openai", "m", "--input", value, "--output", "1")[0] == 2
+    assert (
+        lgw(
+            "prices", "add", "openai", "m", "--input", "1", "--output", "1", "--cached-input", value
+        )[0]
+        == 2
+    )
+
+    assert lgw("keys", "list")[0] == 0
+    assert lgw("prices", "list")[1].strip() == "no prices recorded"
+    with session_scope() as session:
+        assert session.scalar(select(VirtualKey.monthly_budget_usd)) is None
+
+
 def test_budget_change_and_revocation(lgw) -> None:
     lgw("keys", "create", "--name", "app")
     assert lgw("keys", "set-budget", "app", "10")[0] == 0
