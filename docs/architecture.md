@@ -106,7 +106,9 @@ State lives in `budget_periods` (one row per key per UTC calendar month, created
   `reserved_usd -= held_amount`.
 - **Sweeper.** Every 60 seconds, release reservations still `held` past `expires_at`
   (`LGW_RESERVATION_TTL_SECONDS`, deliberately longer than any allowed stream) and mark their
-  `in_flight` rows `failed(swept)`. Commit, release, and sweep all guard on `state = 'held'`, so
+  `in_flight` rows `failed(swept)`. Rows of keys without a budget have no reservation, so the
+  same sweep marks any of them still `in_flight` after the TTL `failed(swept)` too.
+  Commit, release, and sweep all guard on `state = 'held'`, so
   a race resolves to exactly one winner. If a sweep beats a late commit, the commit still adds
   actual cost to `spent_usd` but skips the `reserved_usd` decrement the sweep already made:
   spend is never lost, reserved never goes negative.
@@ -189,7 +191,7 @@ fabricate values. Only successful, non-cut-off responses are cached; entries exp
 | Client disconnect mid-stream | Upstream closed, observed/estimated usage committed, row `cut_off`. |
 | Stream ends without usage | Conservative estimate, `tokens_estimated = true`, cost committed from it. |
 | First request of a month (period row missing) | `INSERT OR IGNORE` then reserve; the unique index makes the concurrent race harmless. |
-| Crash between reserve and commit | Sweeper releases after TTL, row `failed(swept)`; budget frees itself without operator action. |
+| Crash between reserve and commit | Sweeper releases after TTL, row `failed(swept)`; budget frees itself without operator action. A key without a budget gets the same row outcome after the TTL. |
 | Redis down / embedding call fails | Warning logged; exact cache served from SQLite / semantic layer skipped for that request; no request ever fails because of the cache. |
 | Audit write fails at finalize | The response already sent is not withdrawn; loud log with request id. Budget commit and audit finalize share one transaction, so money and audit cannot diverge. |
 | No price row for a routed model | Refused at startup and by `lgw routes set`; cannot occur at request time. |

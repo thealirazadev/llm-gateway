@@ -5,13 +5,14 @@ Reserve is one conditional UPDATE, atomic under SQLite's single-writer model. Co
 and sweep all guard on state = 'held' so exactly one transition wins.
 """
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 
-from sqlalchemy import ColumnElement, and_, or_, select, update
+from sqlalchemy import ColumnElement, and_, exists, or_, select, update
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session
 
+from app.config import get_settings
 from app.db import session_scope
 from app.logging import get_logger
 from app.models import BudgetPeriod, Reservation, utcnow
@@ -226,7 +227,7 @@ def settle_request(session: Session, request_id: str, cost_usd: Decimal) -> None
 
 
 def sweep_stale_reservations() -> None:
-    """Release all held reservations past their expiration and mark their requests failed.
+    """Release held reservations past their expiration and mark stale requests failed.
 
     This runs periodically to handle crashes between reserve and commit: if the process dies,
     the sweeper will eventually release the hold and the budget is freed without operator action.
@@ -285,3 +286,20 @@ def sweep_stale_reservations() -> None:
                     "amount_usd": str(reservation.amount_usd),
                 },
             )
+
+        # A key without a budget holds no reservation, so its row is closed by age instead: one
+        # still in_flight after the reservation TTL belongs to a process that died mid-request.
+        # A request that is in fact still running writes its outcome over failed(swept) when it
+        # completes, exactly like a swept request of a budgeted key.
+        cutoff = now - timedelta(seconds=get_settings().lgw_reservation_ttl_seconds)
+        orphaned = session.execute(
+            update(RequestRow)
+            .where(
+                RequestRow.status == "in_flight",
+                RequestRow.created_at <= cutoff,
+                ~exists().where(Reservation.request_id == RequestRow.id),
+            )
+            .values(status="failed", error_code="swept")
+        ).rowcount
+        if orphaned:
+            logger.info("audit.requests_swept", extra={"count": orphaned})
