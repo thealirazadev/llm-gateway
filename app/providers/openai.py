@@ -43,17 +43,24 @@ class OpenAIProvider(Provider):
         payload: dict[str, Any] = {
             "model": provider_model,
             "messages": [
-                # extra_content is Gemini state; OpenAI has no field for it.
+                # extra_content is Gemini state and cache_control Anthropic's; OpenAI has no
+                # field for either.
                 message.model_dump(
                     exclude_none=True,
-                    exclude={"content": True, "tool_calls": {"__all__": {"extra_content"}}},
+                    exclude={
+                        "content": True,
+                        "cache_control": True,
+                        "tool_calls": {"__all__": {"extra_content"}},
+                    },
                 )
                 | {"content": message.content}
                 for message in body.messages
             ],
         }
         if body.tools:
-            payload["tools"] = [tool.model_dump(exclude_none=True) for tool in body.tools]
+            payload["tools"] = [
+                tool.model_dump(exclude_none=True, exclude={"cache_control"}) for tool in body.tools
+            ]
         for field_name in ("temperature", "top_p", "stop", "tool_choice", "parallel_tool_calls"):
             value = getattr(body, field_name)
             if value is not None:

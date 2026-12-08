@@ -57,8 +57,16 @@ OpenAI chat request shape, text content only. Accepted fields: `model`, `message
 `tool_call_id` on tool messages), `stream`, `stream_options.include_usage`, `temperature`,
 `top_p`, `max_tokens` or `max_completion_tokens` (the same output cap under OpenAI's newer name;
 both with different values: 400 `invalid_request`), `stop`, `tools`, `tool_choice`,
-`parallel_tool_calls`. Any other field: 400 `unsupported_parameter`. A `developer` message is
-treated as a `system` message on every provider.
+`parallel_tool_calls`, and `cache_control` on a message or a tool. Any other field: 400
+`unsupported_parameter`. A `developer` message is treated as a `system` message on every
+provider.
+
+`cache_control` is Anthropic's prompt-cache breakpoint, `{"type": "ephemeral"}` with an optional
+`"ttl": "5m"` or `"1h"`; any other value is 400 `invalid_request`. Set it on the message or tool
+that ends the prefix Anthropic should cache. Anthropic routes receive it on that message's last
+content block (a marked system message turns `system` into text blocks) or on that tool; OpenAI
+and Gemini cache prompt prefixes on their own and never receive it, so a marked request works on
+every route. Requests without it reach Anthropic exactly as before.
 
 ### Request
 
