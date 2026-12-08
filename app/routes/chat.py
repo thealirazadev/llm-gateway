@@ -152,8 +152,13 @@ def _estimate_budget(
     for route in routes:
         price = resolve_price(session, route.provider, route.provider_model)
         if price:
-            if price.input_usd_per_mtok > max_input_price:
-                max_input_price = price.input_usd_per_mtok
+            # A prompt written to the provider's cache costs the write rate, which is above
+            # the input rate where one is set (Anthropic charges 1.25x or 2x).
+            prompt_rate = max(
+                price.input_usd_per_mtok, price.cache_write_usd_per_mtok or Decimal("0")
+            )
+            if prompt_rate > max_input_price:
+                max_input_price = prompt_rate
             if price.output_usd_per_mtok > max_output_price:
                 max_output_price = price.output_usd_per_mtok
 
@@ -224,7 +229,11 @@ def _commit_success(
             price_id = None
         else:
             cost = compute_cost(
-                price, result.prompt_tokens, result.completion_tokens, result.cached_prompt_tokens
+                price,
+                result.prompt_tokens,
+                result.completion_tokens,
+                result.cached_prompt_tokens,
+                result.cache_write_prompt_tokens,
             )
             price_id = price.id
         session.execute(
@@ -237,6 +246,7 @@ def _commit_success(
                 prompt_tokens=result.prompt_tokens,
                 completion_tokens=result.completion_tokens,
                 cached_prompt_tokens=result.cached_prompt_tokens,
+                cache_write_prompt_tokens=result.cache_write_prompt_tokens,
                 cost_usd=cost,
                 price_id=price_id,
                 latency_ms=latency_ms,

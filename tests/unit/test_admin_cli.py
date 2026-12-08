@@ -1,5 +1,6 @@
 """The operator workflow from the README, run through the CLI entry point."""
 
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -9,7 +10,7 @@ from app.auth import hash_key
 from app.cli import main
 from app.config import get_settings
 from app.db import session_scope
-from app.models import ModelRoute, VirtualKey
+from app.models import ModelRoute, Price, VirtualKey
 
 
 @pytest.fixture
@@ -57,6 +58,8 @@ def test_non_finite_amounts_are_usage_errors_and_store_nothing(lgw, value: str) 
         )[0]
         == 2
     )
+    write = ("--cache-write", value)
+    assert lgw("prices", "add", "openai", "m", "--input", "1", "--output", "1", *write)[0] == 2
 
     assert lgw("keys", "list")[0] == 0
     assert lgw("prices", "list")[1].strip() == "no prices recorded"
@@ -153,6 +156,26 @@ def test_prices_are_append_only_and_listed_newest_first(lgw) -> None:
     assert [row[5] for row in rows] == ["-", "-"]
     cached = lgw("prices", "list", "--model", "c")[1].splitlines()[1].split()
     assert cached[3:6] == ["2.00", "8.00", "0.50"]
+    assert cached[7] == "-"
+
+
+def test_a_cache_write_rate_is_stored_and_listed_last(lgw) -> None:
+    code, out = lgw(
+        "prices", "add", "anthropic", "w", "--input", "3", "--output", "15", "--cache-write", "3.75"
+    )
+    assert code == 0
+    assert "write=$3.75/Mtok" in out
+    negative = ("--cache-write", "-1")
+    assert (
+        lgw("prices", "add", "anthropic", "w", "--input", "3", "--output", "15", *negative)[0] == 2
+    )
+
+    header, row = lgw("prices", "list", "--model", "w")[1].splitlines()[:2]
+    # Appended after EFFECTIVE_AT so scripts that read the earlier columns by position still work.
+    assert header.split()[-2:] == ["EFFECTIVE_AT", "WRITE_PER_MTOK"]
+    assert row.split()[-1] == "3.75"
+    with session_scope() as session:
+        assert session.scalar(select(Price.cache_write_usd_per_mtok)) == Decimal("3.75")
 
 
 def test_empty_listings_say_so(lgw) -> None:

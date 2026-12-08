@@ -25,7 +25,7 @@ from app.providers.base import (
     StreamEvent,
     sse_data,
 )
-from app.schemas import ChatCompletionRequest, ChatCompletionResponse, ChatMessage
+from app.schemas import ChatCompletionRequest, ChatCompletionResponse, ChatMessage, Usage
 
 FINISH_REASONS = {
     "tool_use": "tool_calls",
@@ -107,6 +107,18 @@ def _tool_options(body: ChatCompletionRequest) -> dict[str, Any]:
     return options
 
 
+def _prompt_usage(usage: dict[str, Any]) -> tuple[int, int, int]:
+    """Prompt tokens, cache reads and cache writes from an Anthropic usage object.
+
+    Anthropic's `input_tokens` counts only the uncached part of the prompt; reads and writes
+    are reported beside it. The gateway reports all three as prompt tokens, as OpenAI does.
+    """
+    uncached = int(usage.get("input_tokens") or 0)
+    reads = int(usage.get("cache_read_input_tokens") or 0)
+    writes = int(usage.get("cache_creation_input_tokens") or 0)
+    return uncached + reads + writes, reads, writes
+
+
 def _decode_event(data: str) -> dict[str, Any]:
     try:
         payload = json.loads(data)
@@ -162,7 +174,7 @@ class AnthropicProvider(Provider):
         self, payload: dict[str, Any], request_id: str, model: str
     ) -> ProviderResult:
         usage = payload.get("usage") or {}
-        prompt_tokens = int(usage.get("input_tokens", 0))
+        prompt_tokens, cached_tokens, written_tokens = _prompt_usage(usage)
         completion_tokens = int(usage.get("output_tokens", 0))
         blocks = payload.get("content") or []
         text = "".join(
@@ -197,11 +209,7 @@ class AnthropicProvider(Provider):
                         "finish_reason": FINISH_REASONS.get(payload.get("stop_reason") or ""),
                     }
                 ],
-                "usage": {
-                    "prompt_tokens": prompt_tokens,
-                    "completion_tokens": completion_tokens,
-                    "total_tokens": prompt_tokens + completion_tokens,
-                },
+                "usage": Usage.of(prompt_tokens, completion_tokens, cached_tokens, written_tokens),
             }
         )
         if not payload.get("content"):
@@ -210,13 +218,15 @@ class AnthropicProvider(Provider):
             response=response,
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
+            cached_prompt_tokens=cached_tokens,
+            cache_write_prompt_tokens=written_tokens,
         )
 
     async def translate_stream(self, lines: AsyncIterator[str]) -> AsyncIterator[StreamEvent]:
         """Map Anthropic's typed events onto canonical chunks.
 
-        Input tokens arrive once on `message_start`; the running output count arrives on
-        `message_delta`, whose last value is the final one.
+        Input tokens, cache reads and cache writes included, arrive once on `message_start`;
+        the running output count arrives on `message_delta`, whose last value is the final one.
         """
         tool_index: dict[int, int] = {}  # content block index -> OpenAI tool call index
         async for data in sse_data(lines):
@@ -224,14 +234,20 @@ class AnthropicProvider(Provider):
             kind = payload.get("type")
             if kind == "message_start":
                 usage = (payload.get("message") or {}).get("usage") or {}
-                yield StreamEvent(
-                    role="assistant",
+                if "input_tokens" in usage:
+                    prompt_tokens, cached_tokens, written_tokens = _prompt_usage(usage)
                     # `message_start` reports the final input count but only the output count
                     # so far (typically 1). Recording that as reported usage would bill a
                     # stream that dies before `message_delta` for one output token and mark it
                     # as provider-reported; leaving it unset keeps the estimate fallback.
-                    prompt_tokens=(int(usage["input_tokens"]) if "input_tokens" in usage else None),
-                )
+                    yield StreamEvent(
+                        role="assistant",
+                        prompt_tokens=prompt_tokens,
+                        cached_prompt_tokens=cached_tokens,
+                        cache_write_prompt_tokens=written_tokens,
+                    )
+                else:
+                    yield StreamEvent(role="assistant")
             elif kind == "content_block_start":
                 block = payload.get("content_block") or {}
                 if block.get("type") == "tool_use":

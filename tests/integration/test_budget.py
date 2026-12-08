@@ -254,6 +254,27 @@ async def test_the_hold_does_not_undercount_a_non_latin_prompt(
     assert Decimal(period().reserved_usd) == 0
 
 
+async def test_the_hold_prices_the_prompt_at_the_cache_write_rate_when_higher(
+    client: httpx.AsyncClient, budget_key, seed_route, seed_price, upstream
+) -> None:
+    """A prompt written to the provider's cache costs the write rate, not the input rate.
+
+    "hi" is estimated at 8 prompt tokens: $0.008 at $1000 per million input tokens fits a $0.010
+    budget, but the same prompt written to the cache at $2000 per million costs $0.016.
+    """
+    seed_route()
+    seed_price(input_usd="1000", output_usd="0", cache_write_usd="2000")
+    calls = []
+    upstream(lambda request: calls.append(request) or httpx.Response(200, json=openai_response()))
+
+    response = await client.post(
+        "/v1/chat/completions", headers=auth(budget_key("0.010")), json=BODY
+    )
+
+    assert response.status_code == 429
+    assert calls == []
+
+
 async def test_sweeper_releases_a_hold_that_was_never_settled(budget_key, db) -> None:
     budget_key("5.00")
     with session_scope() as session:

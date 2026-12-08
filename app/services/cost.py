@@ -39,16 +39,29 @@ def resolve_price(
 
 
 def compute_cost(
-    price: Price, prompt_tokens: int, completion_tokens: int, cached_prompt_tokens: int = 0
+    price: Price,
+    prompt_tokens: int,
+    completion_tokens: int,
+    cached_prompt_tokens: int = 0,
+    cache_write_prompt_tokens: int = 0,
 ) -> Decimal:
-    """Cached prompt tokens are part of prompt_tokens, as OpenAI and Gemini report them."""
+    """Cache reads and writes are both part of prompt_tokens, the way the gateway reports them.
+
+    A price without a cached or write rate charges those tokens at the input rate. A provider
+    that reports more cached tokens than prompt tokens is capped at the prompt, reads first.
+    """
     cached = min(cached_prompt_tokens, prompt_tokens)
+    written = min(cache_write_prompt_tokens, prompt_tokens - cached)
     cached_rate = price.cached_input_usd_per_mtok
     if cached_rate is None:
         cached_rate = price.input_usd_per_mtok
+    write_rate = price.cache_write_usd_per_mtok
+    if write_rate is None:
+        write_rate = price.input_usd_per_mtok
     total = (
-        Decimal(prompt_tokens - cached) * Decimal(price.input_usd_per_mtok)
+        Decimal(prompt_tokens - cached - written) * Decimal(price.input_usd_per_mtok)
         + Decimal(cached) * Decimal(cached_rate)
+        + Decimal(written) * Decimal(write_rate)
         + Decimal(completion_tokens) * Decimal(price.output_usd_per_mtok)
     ) / MILLION
     return total.quantize(CENTS, rounding=ROUND_HALF_UP)

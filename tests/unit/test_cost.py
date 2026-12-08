@@ -71,6 +71,24 @@ def test_cached_prompt_tokens_cost_the_cached_rate_when_one_is_set() -> None:
     assert compute_cost(price, 100, 0, cached_prompt_tokens=500) == Decimal("0.000050")
 
 
+def test_cache_writes_cost_the_write_rate_when_one_is_set() -> None:
+    price = _price("2.00", "8.00", BASE)
+    assert compute_cost(price, 1_000_000, 0, cache_write_prompt_tokens=500_000) == Decimal(
+        "2.000000"
+    )
+
+    price.cached_input_usd_per_mtok = Decimal("0.50")
+    price.cache_write_usd_per_mtok = Decimal("2.50")
+    # 250k uncached at 2.00, 250k read at 0.50, 500k written at 2.50.
+    assert compute_cost(
+        price, 1_000_000, 0, cached_prompt_tokens=250_000, cache_write_prompt_tokens=500_000
+    ) == Decimal("1.875000")
+    # Reads and writes together never count more than the prompt; reads are taken first.
+    assert compute_cost(
+        price, 100, 0, cached_prompt_tokens=60, cache_write_prompt_tokens=80
+    ) == Decimal("0.000130")
+
+
 def test_estimate_tokens_is_zero_for_empty_text() -> None:
     assert estimate_tokens("") == 0
     assert estimate_prompt_tokens([]) == REPLY_PRIMING_TOKENS
