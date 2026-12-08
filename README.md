@@ -100,9 +100,10 @@ rejects a tool history without it. Agent turns are never served from or written 
 (`X-LGW-Cache: bypass`).
 
 A public model name maps to one or more provider models through `model_routes`, tried in the
-order given. A timeout, connection failure, 5xx, 429, or a rejected provider key (401/403, or
-Gemini's 400 `API_KEY_INVALID`) moves on to the next route; any other 4xx is returned to the client
-without failover. Only the route that answered is billed:
+order given. A timeout, connection failure, 5xx, 429, a rejected provider key (401/403, or
+Gemini's 400 `API_KEY_INVALID`), or a 404 for a provider model the provider does not have (retired
+or misspelled) moves on to the next route; any other 4xx is returned to the client without
+failover. Only the route that answered is billed:
 
 ```bash
 uv run lgw routes set claude-sonnet anthropic:claude-3-5-haiku-latest openai:gpt-4.1-mini

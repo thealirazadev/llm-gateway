@@ -7,6 +7,10 @@
   could not use the gateway. Sending both with different values is a 400 `invalid_request`.
 - A `developer` message, OpenAI's newer name for system instructions, is accepted and treated as
   a `system` message on every provider (Anthropic's and Gemini's system field included).
+- Fix: a provider 404 (the route's provider model is retired, misspelled or not enabled) now fails
+  over to the next route and is logged as `upstream.model_not_found`. It was returned to the
+  caller as their own 400 `upstream_rejected`, naming the operator's provider model, and healthy
+  backup routes were never tried.
 - Cached prompt tokens: OpenAI's and Gemini's automatic prompt-cache hits are recorded on each
   request (`cached_prompt_tokens`, migration 0003) and costed at an optional cached rate,
   `lgw prices add ... --cached-input USD_PER_MTOK`. Prices without it charge them in full. Responses

@@ -42,8 +42,8 @@ def connect_timeout(request: httpx.Request) -> None:
 
 @pytest.mark.parametrize(
     "failure",
-    [500, 429, 401, 403, connect_timeout],
-    ids=["5xx", "429", "bad-provider-key", "forbidden", "timeout"],
+    [500, 429, 401, 403, 404, connect_timeout],
+    ids=["5xx", "429", "bad-provider-key", "forbidden", "retired-model", "timeout"],
 )
 async def test_retryable_failure_fails_over_and_bills_only_the_answering_route(
     client: httpx.AsyncClient, api_key: str, two_routes, upstream, failure
@@ -112,6 +112,22 @@ async def test_a_rejected_provider_key_is_never_relayed_to_the_caller(
     assert response.status_code == 502
     assert response.json()["error"]["code"] == "upstream_error"
     assert "sk-" not in response.text
+
+
+async def test_a_model_the_provider_does_not_have_is_never_relayed_to_the_caller(
+    client: httpx.AsyncClient, api_key: str, seed_route, seed_price, upstream
+) -> None:
+    seed_route(model="chat", provider_model="gpt-retired")
+    seed_price(provider_model="gpt-retired")
+    message = "The model `gpt-retired` does not exist or you do not have access to it."
+    error = {"error": {"message": message, "code": "model_not_found"}}
+    upstream(lambda request: httpx.Response(404, json=error))
+
+    response = await client.post("/v1/chat/completions", headers=auth(api_key), json=BODY)
+
+    assert response.status_code == 502
+    assert response.json()["error"]["code"] == "upstream_error"
+    assert "gpt-retired" not in response.text
 
 
 GEMINI_BAD_KEY = {

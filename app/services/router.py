@@ -80,15 +80,28 @@ def record_attempt(
     )
 
 
+# The gateway calls a fixed endpoint per provider, so a 404 means the route's provider_model is
+# unknown there (retired, misspelled, not enabled for the account): the operator's route, not the
+# caller's request, and nothing was billed.
+ROUTE_NOT_FOUND = 404
+
+
+def _route_error(failure: ProviderFailure) -> bool:
+    """A failure caused by the operator's configuration: never the caller's to see."""
+    return failure.credential_error or (
+        failure.outcome == OUTCOME_HTTP_ERROR and failure.status_code == ROUTE_NOT_FOUND
+    )
+
+
 def _can_failover(failure: ProviderFailure) -> bool:
-    """Timeout, connect error, malformed body, 5xx, 429, and credential errors try the next route.
+    """Timeout, connect error, malformed body, 5xx, 429, and route errors try the next route.
 
     Any other 4xx means the request itself is bad for that provider, so trying the next one
     would only produce the same rejection with extra latency.
     """
-    if failure.outcome != OUTCOME_HTTP_ERROR:
+    if failure.outcome != OUTCOME_HTTP_ERROR or _route_error(failure):
         return True
-    return failure.credential_error or failure.status_code is None or failure.status_code >= 500
+    return failure.status_code is None or failure.status_code >= 500
 
 
 def _exhaustion_error(failures: Sequence[ProviderFailure]) -> GatewayError:
@@ -133,6 +146,12 @@ async def run_attempts(
                 logger.error(
                     "upstream.credentials_rejected",
                     extra={"provider": route.provider, "status_code": failure.status_code},
+                )
+            elif _route_error(failure):
+                # Never relayed either: the message names the operator's provider_model.
+                logger.error(
+                    "upstream.model_not_found",
+                    extra={"provider": route.provider, "provider_model": route.provider_model},
                 )
             if not _can_failover(failure):
                 raise upstream_rejected(failure.message) from failure
