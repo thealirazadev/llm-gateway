@@ -225,8 +225,8 @@ piece. `lgw routes list` prints the same numbered format for all models.
 $ lgw prices add openai gpt-4.1-mini --input 0.40 --output 1.60 --cached-input 0.10
 added price #7: openai gpt-4.1-mini in=$0.40/Mtok out=$1.60/Mtok cached=$0.10/Mtok effective 2026-07-27T10:20:00Z
 
-$ lgw prices add anthropic claude-sonnet-4-5 --input 3 --output 15 --cached-input 0.30 --cache-write 3.75
-added price #8: anthropic claude-sonnet-4-5 in=$3.00/Mtok out=$15.00/Mtok cached=$0.30/Mtok write=$3.75/Mtok effective 2026-07-27T10:21:00Z
+$ lgw prices add anthropic claude-3-5-haiku-latest --input 0.80 --output 4 --cached-input 0.08 --cache-write 1
+added price #8: anthropic claude-3-5-haiku-latest in=$0.80/Mtok out=$4.00/Mtok cached=$0.08/Mtok write=$1.00/Mtok effective 2026-07-27T10:21:00Z
 
 $ lgw prices list --provider openai
 ID  PROVIDER  MODEL         IN_PER_MTOK  OUT_PER_MTOK  CACHED_PER_MTOK  EFFECTIVE_AT          WRITE_PER_MTOK
