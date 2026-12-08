@@ -9,14 +9,18 @@ from sqlalchemy import select
 from app.auth import hash_key
 from app.cli import main
 from app.config import get_settings
-from app.db import session_scope
+from app.db import get_engine, session_scope, set_engine
 from app.models import ModelRoute, Price, VirtualKey
 
 
 @pytest.fixture
 def lgw(db: Path, capsys: pytest.CaptureFixture[str]):
     def run(*args: str) -> tuple[int, str]:
+        engine = get_engine()
         code = main(["--db", f"sqlite:///{db}", *args])
+        # main() leaves the process on its own, disposed engine; reading through that reopens a
+        # connection nothing closes, so go back to the test's engine.
+        set_engine(engine)
         captured = capsys.readouterr()
         return code, captured.out + captured.err
 
