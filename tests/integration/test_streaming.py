@@ -4,11 +4,11 @@ from decimal import Decimal
 
 import httpx
 import pytest
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.db import session_scope
 from app.logging import new_request_id
-from app.models import Attempt, ModelRoute, VirtualKey, utcnow
+from app.models import Attempt, CacheEntry, ModelRoute, VirtualKey, utcnow
 from app.models import Request as RequestRow
 from app.providers.base import StreamEvent
 from app.providers.openai import PROVIDER as OPENAI
@@ -233,6 +233,43 @@ async def test_a_broken_upstream_connection_mid_stream_is_billed_and_reported(
     assert row.status == "failed"
     assert row.tokens_estimated is True
     assert attempt.outcome == "connect_error"
+
+
+@pytest.mark.parametrize("cache_enabled", [False, True])
+async def test_an_upstream_stream_that_ends_without_a_finish_reason_is_reported_as_failed(
+    client: httpx.AsyncClient, api_key: str, seed_route, seed_price, upstream, cache_enabled
+) -> None:
+    # The upstream closed cleanly mid-answer: no finish reason, no usage, no [DONE]. Relaying
+    # [DONE] would tell the client a truncated answer is complete, and caching it would serve
+    # the truncation again.
+    seed_route()
+    seed_price()
+    upstream(
+        sse_upstream(
+            openai_chunk({"role": "assistant", "content": ""}),
+            openai_chunk({"content": "The "}),
+            openai_chunk({"content": "ticket "}),
+        )
+    )
+    with session_scope() as session:
+        session.query(VirtualKey).update({"cache_enabled": cache_enabled})
+
+    response = await client.post("/v1/chat/completions", headers=auth(api_key), json=BODY)
+
+    payloads = sse_payloads(response.text)
+    assert "[DONE]" not in payloads
+    assert json.loads(payloads[-1])["error"]["code"] == "upstream_error"
+    assert content_of(payloads[:-1]) == "The ticket "
+    with session_scope() as session:
+        row = session.scalar(select(RequestRow))
+        attempt = session.scalar(select(Attempt))
+        cached = session.scalar(select(func.count()).select_from(CacheEntry))
+    assert row.status == "failed"
+    assert row.error_code == "upstream_error"
+    assert row.tokens_estimated is True
+    assert Decimal(row.cost_usd) > Decimal("0")
+    assert attempt.outcome == "bad_response"
+    assert cached == 0
 
 
 async def test_a_translator_crash_mid_stream_still_finalizes_and_bills_the_request(
