@@ -370,6 +370,5 @@ optional. Variables (see `.env.example`):
 | `LGW_RESERVATION_TTL_SECONDS` | Sweeper threshold (default 900). |
 | `LGW_CACHE_SIMILARITY_THRESHOLD` / `LGW_CACHE_TTL_HOURS` / `LGW_CACHE_SCAN_LIMIT` / `LGW_CACHE_MAX_ENTRIES_PER_KEY` | Cache tuning (defaults 0.93 / 24 / 512 / 2000). |
 | `LGW_MAX_BODY_KB` | Request body limit (default 256); larger bodies get 413. |
-| `LGW_LOG_BODIES` | Default false; true logs redacted bodies to the structured log only, never the database. |
 
 Config is read once in `app/config.py`; code reads settings, never `os.environ` directly.
