@@ -66,9 +66,14 @@ async def _parse_request(request: Request) -> ChatCompletionRequest:
     declared = request.headers.get("content-length")
     if declared and declared.isdigit() and int(declared) > limit_bytes:
         raise payload_too_large(limit_kb)
-    raw = await request.body()
-    if len(raw) > limit_bytes:
-        raise payload_too_large(limit_kb)
+    # A chunked upload declares no length, so the limit is enforced while the body arrives;
+    # reading it whole first would let a single request hold any amount of memory.
+    received = bytearray()
+    async for chunk in request.stream():
+        received += chunk
+        if len(received) > limit_bytes:
+            raise payload_too_large(limit_kb)
+    raw = bytes(received)
     try:
         data = json.loads(raw)
     except ValueError as exc:

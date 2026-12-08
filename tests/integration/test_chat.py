@@ -218,6 +218,31 @@ async def test_oversize_body_returns_413(client: httpx.AsyncClient, api_key: str
     assert response.json()["error"]["code"] == "payload_too_large"
 
 
+async def test_an_oversize_body_without_content_length_is_refused_before_it_is_read(
+    client: httpx.AsyncClient, api_key: str
+) -> None:
+    # A chunked upload declares no length, so the limit has to hold while the body arrives:
+    # buffering it all first would let one request hold any amount of memory.
+    chunk = b"x" * 64 * 1024
+    sent = 0
+
+    async def endless_body():
+        nonlocal sent
+        for _ in range(1_000):
+            sent += 1
+            yield chunk
+
+    response = await client.post(
+        "/v1/chat/completions",
+        headers={**auth(api_key), "Content-Type": "application/json"},
+        content=endless_body(),
+    )
+
+    assert response.status_code == 413
+    assert response.json()["error"]["code"] == "payload_too_large"
+    assert sent * len(chunk) <= 256 * 1024 + 2 * len(chunk)
+
+
 @pytest.mark.parametrize(
     ("status_code", "expected_status", "expected_code", "expected_outcome"),
     [
