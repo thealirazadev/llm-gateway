@@ -34,6 +34,12 @@ blamed them and quoted a masked fragment of the operator's provider key. A rejec
 the operator's problem, nothing was billed, so failover is safe. The event is logged as
 `upstream.credentials_rejected`, and if every route is exhausted the caller gets the generic 502.
 
+A provider 404 is handled the same way. The gateway calls a fixed endpoint per provider, so a 404
+means the route's `provider_model` does not exist there: retired, misspelled, or not enabled for
+the account. That is route configuration, not the caller's request, and returning it as a 400
+would both blame the caller and stop failover to a route that works. It is logged as
+`upstream.model_not_found`.
+
 ## 5. Budgets use reservations, not check-then-write
 
 Check-then-write has an unavoidable race window under concurrency. Instead, an estimate is held
