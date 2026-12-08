@@ -155,6 +155,13 @@ budget early. Both report cached tokens inside the prompt total, so cost is
 stored on the request. A price without the rate charges cached tokens in full, which can only
 overstate.
 
+Anthropic caches only a prefix the request marks, so a message or tool may carry Anthropic's
+own `cache_control` object, the shape other OpenAI-compatible gateways accept. It is validated
+(only `ephemeral`, with an optional `5m` or `1h` lifetime), placed on that message's last content
+block or that tool for Anthropic, and dropped for OpenAI and Gemini, which cache without being
+asked; a marked request therefore still fails over across providers. It is not part of the
+gateway's own cache key, since it cannot change the answer.
+
 Anthropic reports its prompt cache differently: `input_tokens` excludes the cached part, and
 reads (`cache_read_input_tokens`) and writes (`cache_creation_input_tokens`) come beside it.
 Writes cost more than plain input (1.25x for the 5-minute cache, 2x for the 1-hour one). The

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- `cache_control` (Anthropic's prompt-cache breakpoint, `{"type": "ephemeral"}` with an optional
+  `ttl` of `5m` or `1h`) is accepted on a message or a tool and passed to Anthropic on that
+  message or tool, so Anthropic routes can cache long system prompts, documents and tool lists.
+  OpenAI and Gemini never receive it. It was rejected as an unknown field. Requests without it
+  are sent to every provider exactly as before.
 - Anthropic prompt cache: cache reads and writes are now counted. Anthropic's `input_tokens`
   leaves both out, so they were never billed or reported; `prompt_tokens` now includes them (as
   it does for OpenAI and Gemini), reads are recorded as `cached_prompt_tokens` and costed at the

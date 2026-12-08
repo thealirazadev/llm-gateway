@@ -41,6 +41,19 @@ class ToolCall(BaseModel):
         return data
 
 
+class CacheControl(BaseModel):
+    """Anthropic's prompt-cache breakpoint, accepted on a message or a tool and sent only there.
+
+    It marks the end of a prompt prefix Anthropic should cache. OpenAI and Gemini cache on their
+    own and never receive it.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    type: Literal["ephemeral"]
+    ttl: Literal["5m", "1h"] | None = None
+
+
 class FunctionDefinition(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -54,6 +67,7 @@ class Tool(BaseModel):
 
     type: Literal["function"]
     function: FunctionDefinition
+    cache_control: CacheControl | None = None
 
 
 class NamedToolChoice(BaseModel):
@@ -74,6 +88,7 @@ class ChatMessage(BaseModel):
     name: str | None = None
     tool_calls: list[ToolCall] | None = None
     tool_call_id: str | None = None
+    cache_control: CacheControl | None = None
 
     @field_validator("role", mode="before")
     @classmethod

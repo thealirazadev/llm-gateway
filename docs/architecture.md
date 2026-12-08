@@ -33,8 +33,8 @@ Admin CLI (lgw): keys / routes / prices / usage, direct DB access, no HTTP
    (string content; a `developer` message is read as `system`), `stream`, `stream_options`,
    `temperature`, `top_p`, `max_tokens` (or its newer OpenAI name `max_completion_tokens`; both
    with different values is 400 `invalid_request`), `stop`, `tools`, `tool_choice`,
-   `parallel_tool_calls`, and tool turns (`tool_calls` on assistant messages, `tool` messages
-   with `tool_call_id`). Image parts or `n > 1`: 400 `unsupported_parameter`; tool arguments that
+   `parallel_tool_calls`, tool turns (`tool_calls` on assistant messages, `tool` messages
+   with `tool_call_id`), and Anthropic's `cache_control` on a message or tool. Image parts or `n > 1`: 400 `unsupported_parameter`; tool arguments that
    are not a JSON object or a `tool_choice` naming an undeclared tool: 400 `invalid_request`;
    unknown model: 404.
 3. **Record.** Insert the `requests` row with status `in_flight` and a ULID id: crashes stay

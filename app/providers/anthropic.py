@@ -25,7 +25,7 @@ from app.providers.base import (
     StreamEvent,
     sse_data,
 )
-from app.schemas import ChatCompletionRequest, ChatCompletionResponse, ChatMessage, Usage
+from app.schemas import ChatCompletionRequest, ChatCompletionResponse, ChatMessage, Tool, Usage
 
 FINISH_REASONS = {
     "tool_use": "tool_calls",
@@ -39,7 +39,22 @@ FINISH_REASONS = {
 TOOL_CHOICES = {"auto": "auto", "required": "any", "none": "none"}
 
 
+def _cache_control(message: ChatMessage | Tool) -> dict[str, Any]:
+    """The breakpoint a client set, as Anthropic's field, or nothing."""
+    if message.cache_control is None:
+        return {}
+    return {"cache_control": message.cache_control.model_dump(exclude_none=True)}
+
+
 def _blocks(message: ChatMessage) -> list[dict[str, Any]]:
+    """A message as content blocks; a cache breakpoint goes on its last block."""
+    blocks = _content_blocks(message)
+    if blocks:
+        blocks[-1].update(_cache_control(message))
+    return blocks
+
+
+def _content_blocks(message: ChatMessage) -> list[dict[str, Any]]:
     if message.role == "tool":
         return [
             {
@@ -69,7 +84,7 @@ def _messages(body: ChatCompletionRequest) -> list[dict[str, Any]]:
         if message.role == "system":
             continue
         role = "assistant" if message.role == "assistant" else "user"
-        plain = message.role != "tool" and not message.tool_calls
+        plain = message.role != "tool" and not message.tool_calls and message.cache_control is None
         if turns and turns[-1]["role"] == role:
             previous = turns[-1]
             if isinstance(previous["content"], str):
@@ -81,6 +96,22 @@ def _messages(body: ChatCompletionRequest) -> list[dict[str, Any]]:
     return turns
 
 
+def _system(body: ChatCompletionRequest) -> str | list[dict[str, Any]]:
+    """System messages joined into one string, or one text block each when any is marked.
+
+    Blocks are only needed to place a cache breakpoint; unmarked requests keep the plain
+    string they always sent.
+    """
+    messages = [message for message in body.messages if message.role == "system"]
+    if not any(message.cache_control for message in messages):
+        return "\n".join(str(message.content) for message in messages)
+    return [
+        {"type": "text", "text": str(message.content), **_cache_control(message)}
+        for message in messages
+        if message.content
+    ]
+
+
 def _tool_options(body: ChatCompletionRequest) -> dict[str, Any]:
     if not body.tools:
         return {}
@@ -90,6 +121,7 @@ def _tool_options(body: ChatCompletionRequest) -> dict[str, Any]:
                 "name": tool.function.name,
                 **({"description": tool.function.description} if tool.function.description else {}),
                 "input_schema": tool.function.parameters or {"type": "object", "properties": {}},
+                **_cache_control(tool),
             }
             for tool in body.tools
         ]
@@ -139,9 +171,7 @@ class AnthropicProvider(Provider):
         api_key = settings.anthropic_api_key
         if not api_key:
             raise ProviderFailure(OUTCOME_CONNECT_ERROR, "ANTHROPIC_API_KEY is not configured.")
-        system = "\n".join(
-            str(message.content) for message in body.messages if message.role == "system"
-        )
+        system = _system(body)
         payload: dict[str, Any] = {
             "model": provider_model,
             "messages": _messages(body),
