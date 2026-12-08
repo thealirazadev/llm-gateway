@@ -4,7 +4,7 @@ internal representation; providers translate to and from these models."""
 import json
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_serializer
+from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_validator
 
 from app.errors import invalid_request, unsupported_parameter
 
@@ -85,12 +85,21 @@ class ChatCompletionRequest(BaseModel):
     temperature: float | None = Field(default=None, ge=0, le=2)
     top_p: float | None = Field(default=None, ge=0, le=1)
     max_tokens: int | None = Field(default=None, gt=0)
+    # OpenAI's current name for the same cap, which its SDKs send for newer models. It is folded
+    # into max_tokens, so the budget hold, the cache key and every provider read one field.
+    max_completion_tokens: int | None = Field(default=None, gt=0)
     stop: str | list[str] | None = None
     tools: list[Tool] | None = None
     tool_choice: ToolChoice | None = None
     parallel_tool_calls: bool | None = None
     # Declared so it can be rejected with the documented code instead of extra_forbidden.
     n: int | None = None
+
+    @model_validator(mode="after")
+    def _fold_output_cap(self) -> "ChatCompletionRequest":
+        if self.max_tokens is None:
+            self.max_tokens = self.max_completion_tokens
+        return self
 
     @property
     def uses_tools(self) -> bool:
@@ -213,6 +222,8 @@ def validate_supported(body: ChatCompletionRequest) -> None:
     """
     if body.n is not None and body.n != 1:
         raise unsupported_parameter("Unsupported parameter: 'n' must be 1.")
+    if body.max_completion_tokens not in (None, body.max_tokens):
+        raise invalid_request("'max_tokens' and 'max_completion_tokens' differ; send one of them.")
     if isinstance(body.tool_choice, NamedToolChoice):
         names = {tool.function.name for tool in body.tools or []}
         if body.tool_choice.function.get("name") not in names:
