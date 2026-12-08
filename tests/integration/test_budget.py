@@ -5,7 +5,7 @@ from decimal import Decimal
 
 import httpx
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from app.auth import generate_key
 from app.config import get_settings
@@ -273,6 +273,30 @@ async def test_the_hold_prices_the_prompt_at_the_cache_write_rate_when_higher(
 
     assert response.status_code == 429
     assert calls == []
+
+
+async def test_a_settled_hold_leaves_no_residue_in_reserved(
+    client: httpx.AsyncClient, budget_key, seed_route, seed_price, upstream
+) -> None:
+    """A hold finer than the stored 6 decimals used to leave a remainder in reserved_usd.
+
+    8 prompt tokens at $0.40 plus 1000 output tokens at $1.60 per million is $0.0016032. The
+    unrounded amount was added to reserved_usd but the stored, rounded $0.001603 was taken off,
+    so every such request left $0.0000002 reserved forever. Holds are now whole micro-dollars,
+    rounded up so they never undercount.
+    """
+    seed_route()
+    seed_price()
+    upstream(lambda request: httpx.Response(200, json=openai_response()))
+
+    response = await client.post(
+        "/v1/chat/completions", headers=auth(budget_key("10.00")), json=BODY
+    )
+
+    assert response.status_code == 200
+    with session_scope() as session:
+        assert session.execute(text("SELECT reserved_usd FROM budget_periods")).scalar() == 0
+        assert session.execute(text("SELECT amount_usd FROM reservations")).scalar() == 0.001604
 
 
 async def test_sweeper_releases_a_hold_that_was_never_settled(budget_key, db) -> None:
