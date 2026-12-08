@@ -139,7 +139,8 @@ curl -N http://127.0.0.1:8000/v1/chat/completions \
   (it errs high, never low) and the audit row is flagged `tokens_estimated`.
 - An upstream failure before the first byte is an ordinary JSON error. After the first byte the
   stream ends with one SSE error event and no `[DONE]`, and the tokens already generated are
-  still costed.
+  still costed. An upstream that closes the stream before sending a finish reason counts as
+  such a failure, so a truncated answer never ends in `[DONE]` or lands in the cache.
 - A client that disconnects mid-stream closes the upstream call immediately; the audit row is
   finalised `cut_off` with the cost observed so far, since the provider billed for it.
 

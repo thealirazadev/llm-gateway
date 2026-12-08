@@ -162,7 +162,9 @@ async def test_a_gemini_bad_key_400_fails_over_and_is_never_relayed(
             return httpx.Response(400, json=GEMINI_BAD_KEY)
         if stream:
             return sse_upstream(
-                openai_chunk({"role": "assistant", "content": "Hi"}), openai_usage_chunk()
+                openai_chunk({"role": "assistant", "content": "Hi"}),
+                openai_chunk({}, finish_reason="stop"),
+                openai_usage_chunk(),
             )(request)
         return httpx.Response(200, json=openai_response())
 

@@ -185,6 +185,7 @@ fabricate values. Only successful, non-cut-off responses are cached; entries exp
 | Provider non-429 4xx | No failover; translated envelope with upstream status; reservation released. Exception: a rejected provider key (401/403, or Gemini's 400 `API_KEY_INVALID`) or a 404 for the route's provider model fails over and is never relayed. |
 | Malformed provider response | Failed attempt (`bad_response`), fails over; body excerpt logged (capped), never returned. |
 | Upstream error mid-stream (after first client byte) | SSE error event, stream closed, observed cost committed, row `failed`, no failover. |
+| Upstream closes the stream before a finish reason | Same as an upstream error mid-stream (attempt `bad_response`): no `[DONE]`, never cached. |
 | Client disconnect mid-stream | Upstream closed, observed/estimated usage committed, row `cut_off`. |
 | Stream ends without usage | Conservative estimate, `tokens_estimated = true`, cost committed from it. |
 | First request of a month (period row missing) | `INSERT OR IGNORE` then reserve; the unique index makes the concurrent race harmless. |

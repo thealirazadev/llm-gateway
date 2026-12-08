@@ -302,6 +302,13 @@ def stream_completion(
                     yield delta_frame(ChunkDelta(), finish_reason=event.finish_reason)
             for item in flush():
                 yield item
+            if state.finish_reason is None:
+                # Every provider ends a complete answer with a finish reason. An upstream that
+                # closed without one was cut off, so the client must not read [DONE] as a
+                # complete answer, and the truncated text must not reach the cache.
+                raise ProviderFailure(
+                    OUTCOME_BAD_RESPONSE, f"{provider.name} ended the stream before finishing."
+                )
             if include_usage:
                 prompt_tokens, completion_tokens, _ = _resolve_usage(state, body)
                 yield frame(
