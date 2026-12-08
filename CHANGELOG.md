@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Anthropic prompt cache: cache reads and writes are now counted. Anthropic's `input_tokens`
+  leaves both out, so they were never billed or reported; `prompt_tokens` now includes them (as
+  it does for OpenAI and Gemini), reads are recorded as `cached_prompt_tokens` and costed at the
+  cached rate, and writes are recorded as `cache_write_prompt_tokens` (migration 0004) and costed
+  at a new optional write rate, `lgw prices add ... --cache-write USD_PER_MTOK`. Prices without
+  it charge writes at the input rate. Responses report writes as
+  `usage.prompt_tokens_details.cache_write_tokens`, omitted when zero. `lgw prices list` gains a
+  `WRITE_PER_MTOK` column, appended last. The budget hold prices the prompt at the write rate
+  when that is higher than the input rate.
 - `max_completion_tokens`, the output cap's name in current OpenAI SDKs, is accepted as
   `max_tokens`. It was rejected as an unknown field, so clients that send it for newer models
   could not use the gateway. Sending both with different values is a 400 `invalid_request`.

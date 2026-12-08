@@ -153,8 +153,17 @@ system prompt and tool list every turn would otherwise be costed several times o
 budget early. Both report cached tokens inside the prompt total, so cost is
 `(prompt - cached) * input + cached * cached_rate + completion * output`, and the cached count is
 stored on the request. A price without the rate charges cached tokens in full, which can only
-overstate. Anthropic caches only when a request asks for it, which the gateway does not pass
-through, so its counts are unchanged.
+overstate.
+
+Anthropic reports its prompt cache differently: `input_tokens` excludes the cached part, and
+reads (`cache_read_input_tokens`) and writes (`cache_creation_input_tokens`) come beside it.
+Writes cost more than plain input (1.25x for the 5-minute cache, 2x for the 1-hour one). The
+gateway adds all three into `prompt_tokens`, so every provider reports prompt size the same way;
+reads are stored as `cached_prompt_tokens` and writes as `cache_write_prompt_tokens`. A price can
+carry a cache write rate; without one, writes cost the input rate. One write rate covers both
+cache lifetimes, so a model used with the 1-hour cache should be priced at that rate. The budget
+hold prices the prompt at the higher of the input and write rates, so a write can never push a
+request past what it held.
 
 ## 13. Secrets, input, and logs
 

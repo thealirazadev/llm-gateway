@@ -105,6 +105,7 @@ def seed_price(db: Path) -> Callable[..., int]:
         output_usd: str = "1.60",
         effective_at: datetime | None = None,
         cached_usd: str | None = None,
+        cache_write_usd: str | None = None,
     ) -> int:
         with session_scope() as session:
             price = Price(
@@ -113,6 +114,9 @@ def seed_price(db: Path) -> Callable[..., int]:
                 input_usd_per_mtok=Decimal(input_usd),
                 output_usd_per_mtok=Decimal(output_usd),
                 cached_input_usd_per_mtok=None if cached_usd is None else Decimal(cached_usd),
+                cache_write_usd_per_mtok=(
+                    None if cache_write_usd is None else Decimal(cache_write_usd)
+                ),
                 effective_at=effective_at or (utcnow() - timedelta(days=1)),
                 created_at=utcnow(),
             )

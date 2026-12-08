@@ -118,6 +118,7 @@ class _StreamState:
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
     cached_prompt_tokens: int = 0
+    cache_write_prompt_tokens: int = 0
     # Deltas are collected and joined on read: `text += delta` on an attribute copies the whole
     # string every time, which turns a long stream quadratic.
     parts: list[str] = field(default_factory=list)
@@ -172,7 +173,11 @@ def _persist(
                 price_id = None
             else:
                 cost = compute_cost(
-                    price, prompt_tokens, completion_tokens, state.cached_prompt_tokens
+                    price,
+                    prompt_tokens,
+                    completion_tokens,
+                    state.cached_prompt_tokens,
+                    state.cache_write_prompt_tokens,
                 )
                 price_id = price.id
             record_attempt(session, request_id, route, state.outcome, 200, latency_ms)
@@ -186,6 +191,7 @@ def _persist(
                     prompt_tokens=prompt_tokens,
                     completion_tokens=completion_tokens,
                     cached_prompt_tokens=state.cached_prompt_tokens,
+                    cache_write_prompt_tokens=state.cache_write_prompt_tokens,
                     tokens_estimated=estimated,
                     cost_usd=cost,
                     price_id=price_id,
@@ -285,6 +291,8 @@ def stream_completion(
                     state.completion_tokens = event.completion_tokens
                 if event.cached_prompt_tokens is not None:
                     state.cached_prompt_tokens = event.cached_prompt_tokens
+                if event.cache_write_prompt_tokens is not None:
+                    state.cache_write_prompt_tokens = event.cache_write_prompt_tokens
                 if event.role is not None:
                     yield delta_frame(ChunkDelta(role=event.role))
                 if event.content:
@@ -312,7 +320,13 @@ def stream_completion(
             if include_usage:
                 prompt_tokens, completion_tokens, _ = _resolve_usage(state, body)
                 yield frame(
-                    [], Usage.of(prompt_tokens, completion_tokens, state.cached_prompt_tokens)
+                    [],
+                    Usage.of(
+                        prompt_tokens,
+                        completion_tokens,
+                        state.cached_prompt_tokens,
+                        state.cache_write_prompt_tokens,
+                    ),
                 )
             yield SSE_DONE
             state.status = "ok"

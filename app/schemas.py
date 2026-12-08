@@ -124,13 +124,24 @@ class ChatCompletionRequest(BaseModel):
 
 class PromptTokensDetails(BaseModel):
     cached_tokens: int = 0
+    # Prompt tokens written to the provider's cache, where it reports them (Anthropic). Not an
+    # OpenAI field; the name is the one other OpenAI-compatible gateways use. Omitted when 0.
+    cache_write_tokens: int | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_absent_writes(self, handler: Any) -> dict[str, Any]:
+        data: dict[str, Any] = handler(self)
+        if not data.get("cache_write_tokens"):
+            data.pop("cache_write_tokens", None)
+        return data
 
 
 class Usage(BaseModel):
     prompt_tokens: int = 0
     completion_tokens: int = 0
     total_tokens: int = 0
-    # Present only when the provider reported cache hits; part of prompt_tokens, as in OpenAI's.
+    # Present only when the provider reported cache hits or writes; both are part of
+    # prompt_tokens, as cached_tokens is in OpenAI's.
     prompt_tokens_details: PromptTokensDetails | None = None
 
     @model_serializer(mode="wrap")
@@ -141,13 +152,23 @@ class Usage(BaseModel):
         return data
 
     @classmethod
-    def of(cls, prompt_tokens: int, completion_tokens: int, cached_tokens: int = 0) -> "Usage":
+    def of(
+        cls,
+        prompt_tokens: int,
+        completion_tokens: int,
+        cached_tokens: int = 0,
+        cache_write_tokens: int = 0,
+    ) -> "Usage":
         return cls(
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
             total_tokens=prompt_tokens + completion_tokens,
             prompt_tokens_details=(
-                PromptTokensDetails(cached_tokens=cached_tokens) if cached_tokens else None
+                PromptTokensDetails(
+                    cached_tokens=cached_tokens, cache_write_tokens=cache_write_tokens or None
+                )
+                if cached_tokens or cache_write_tokens
+                else None
             ),
         )
 

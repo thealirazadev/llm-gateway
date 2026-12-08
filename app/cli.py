@@ -250,6 +250,9 @@ def cmd_prices_add(args: argparse.Namespace) -> int:
     cached_price = (
         None if args.cached_input is None else _parse_decimal(args.cached_input, "--cached-input")
     )
+    write_price = (
+        None if args.cache_write is None else _parse_decimal(args.cache_write, "--cache-write")
+    )
     effective_at = _parse_effective_at(args.effective_at)
     with session_scope() as session:
         price = Price(
@@ -258,6 +261,7 @@ def cmd_prices_add(args: argparse.Namespace) -> int:
             input_usd_per_mtok=input_price,
             output_usd_per_mtok=output_price,
             cached_input_usd_per_mtok=cached_price,
+            cache_write_usd_per_mtok=write_price,
             effective_at=effective_at,
             created_at=utcnow(),
         )
@@ -270,10 +274,11 @@ def cmd_prices_add(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
     cached = "" if cached_price is None else f"cached=${_price_text(cached_price)}/Mtok "
+    written = "" if write_price is None else f"write=${_price_text(write_price)}/Mtok "
     print(
         f"added price #{price_id}: {args.provider} {args.model} "
         f"in=${_price_text(input_price)}/Mtok out=${_price_text(output_price)}/Mtok {cached}"
-        f"effective {_iso(effective_at)}"
+        f"{written}effective {_iso(effective_at)}"
     )
     return EXIT_OK
 
@@ -302,6 +307,11 @@ def cmd_prices_list(args: argparse.Namespace) -> int:
                 else _price_text(price.cached_input_usd_per_mtok)
             ),
             _iso(price.effective_at),
+            (
+                "-"
+                if price.cache_write_usd_per_mtok is None
+                else _price_text(price.cache_write_usd_per_mtok)
+            ),
         ]
         for price in prices
     ]
@@ -314,9 +324,11 @@ def cmd_prices_list(args: argparse.Namespace) -> int:
             "OUT_PER_MTOK",
             "CACHED_PER_MTOK",
             "EFFECTIVE_AT",
+            # Last, so scripts that read the earlier columns by position keep working.
+            "WRITE_PER_MTOK",
         ],
         rows,
-        frozenset({3, 4, 5}),
+        frozenset({3, 4, 5, 7}),
     )
     return EXIT_OK
 
@@ -451,6 +463,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--cached-input",
         dest="cached_input",
         help="USD per million prompt tokens served from the provider's cache (default: --input)",
+    )
+    add_price.add_argument(
+        "--cache-write",
+        dest="cache_write",
+        help="USD per million prompt tokens written to the provider's cache (default: --input)",
     )
     add_price.add_argument("--effective-at", dest="effective_at", help="ISO-8601, defaults to now")
     add_price.set_defaults(func=cmd_prices_add)

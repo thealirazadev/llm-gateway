@@ -258,6 +258,8 @@ Indexes: unique `(model, position)`; `model`.
 | id | integer PK | |
 | provider / provider_model | string | |
 | input_usd_per_mtok / output_usd_per_mtok | numeric(12,6) | USD per million tokens |
+| cached_input_usd_per_mtok | numeric(12,6), nullable | prompt tokens read from the provider's cache; null = input rate |
+| cache_write_usd_per_mtok | numeric(12,6), nullable | prompt tokens written to the provider's cache; null = input rate |
 | effective_at / created_at | datetime | resolution: max `effective_at <= now`; append-only |
 
 Index: `(provider, provider_model, effective_at)`.
@@ -293,7 +295,8 @@ Index: `(state, expires_at)` for the sweeper.
 | provider / provider_model | string, nullable | winning route; null on cache hit or total failure |
 | status | string enum | `in_flight` \| `ok` \| `failed` \| `cut_off` |
 | streamed / cache_hit | boolean | |
-| prompt_tokens / completion_tokens | integer, nullable | |
+| prompt_tokens / completion_tokens | integer, nullable | prompt includes cache reads and writes |
+| cached_prompt_tokens / cache_write_prompt_tokens | integer, nullable | part of prompt_tokens read from / written to the provider's cache |
 | tokens_estimated | boolean, default false | true when usage was estimated |
 | cost_usd | numeric(12,6), default 0 | zero for cache hits and failures |
 | price_id | FK -> prices, nullable | the exact price row used |

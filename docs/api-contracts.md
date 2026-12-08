@@ -97,10 +97,13 @@ in the response.
 ```
 
 `id` is `chatcmpl-` + the gateway request ULID, identical to `X-LGW-Request-Id`. `usage` is
-provider-reported; on a cache hit it is the stored entry's usage. When OpenAI or Gemini served
+provider-reported; on a cache hit it is the stored entry's usage. When the provider served
 part of the prompt from its own prompt cache, `usage` also carries
 `"prompt_tokens_details": {"cached_tokens": N}` (included in `prompt_tokens`, as in OpenAI's
-responses; the streamed usage chunk carries it too). `finish_reason` is the
+responses; the streamed usage chunk carries it too). When Anthropic wrote part of the prompt to
+its cache, the details also carry `"cache_write_tokens": N`, likewise included in
+`prompt_tokens`; the field is omitted when nothing was written. For Anthropic, `prompt_tokens` is
+therefore its `input_tokens` plus cache reads plus cache writes. `finish_reason` is the
 canonical OpenAI value regardless of provider (`stop`, `length`, `content_filter`).
 
 ### Response headers (every completion response, success or error)
@@ -214,15 +217,20 @@ piece. `lgw routes list` prints the same numbered format for all models.
 $ lgw prices add openai gpt-4.1-mini --input 0.40 --output 1.60 --cached-input 0.10
 added price #7: openai gpt-4.1-mini in=$0.40/Mtok out=$1.60/Mtok cached=$0.10/Mtok effective 2026-07-27T10:20:00Z
 
+$ lgw prices add anthropic claude-sonnet-4-5 --input 3 --output 15 --cached-input 0.30 --cache-write 3.75
+added price #8: anthropic claude-sonnet-4-5 in=$3.00/Mtok out=$15.00/Mtok cached=$0.30/Mtok write=$3.75/Mtok effective 2026-07-27T10:21:00Z
+
 $ lgw prices list --provider openai
-ID  PROVIDER  MODEL         IN_PER_MTOK  OUT_PER_MTOK  CACHED_PER_MTOK  EFFECTIVE_AT
-7   openai    gpt-4.1-mini         0.40          1.60             0.10  2026-07-27T10:20:00Z
-3   openai    gpt-4.1-mini         0.15          0.60                -  2026-07-01T00:00:00Z
+ID  PROVIDER  MODEL         IN_PER_MTOK  OUT_PER_MTOK  CACHED_PER_MTOK  EFFECTIVE_AT          WRITE_PER_MTOK
+7   openai    gpt-4.1-mini         0.40          1.60             0.10  2026-07-27T10:20:00Z               -
+3   openai    gpt-4.1-mini         0.15          0.60                -  2026-07-01T00:00:00Z               -
 ```
 
 Append-only: no edit, no delete. A new row with a later `effective_at` changes future requests
 only. `--cached-input` prices the prompt tokens the provider served from its cache; without it they
-cost the `--input` rate.
+cost the `--input` rate. `--cache-write` prices the prompt tokens the provider wrote to its cache
+(Anthropic); without it they also cost the `--input` rate. `WRITE_PER_MTOK` is the last column so
+scripts that read the earlier columns by position keep working.
 
 ### lgw usage
 
