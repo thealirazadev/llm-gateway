@@ -4,7 +4,14 @@ internal representation; providers translate to and from these models."""
 import json
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
 
 from app.errors import invalid_request, unsupported_parameter
 
@@ -67,6 +74,13 @@ class ChatMessage(BaseModel):
     name: str | None = None
     tool_calls: list[ToolCall] | None = None
     tool_call_id: str | None = None
+
+    @field_validator("role", mode="before")
+    @classmethod
+    def _developer_is_system(cls, role: Any) -> Any:
+        # OpenAI's newer name for system instructions. Every provider here has a system slot,
+        # and OpenAI itself treats a system message as a developer one on models that use it.
+        return "system" if role == "developer" else role
 
 
 class StreamOptions(BaseModel):
