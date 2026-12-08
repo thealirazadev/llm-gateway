@@ -5,6 +5,8 @@
 - `max_completion_tokens`, the output cap's name in current OpenAI SDKs, is accepted as
   `max_tokens`. It was rejected as an unknown field, so clients that send it for newer models
   could not use the gateway. Sending both with different values is a 400 `invalid_request`.
+- A `developer` message, OpenAI's newer name for system instructions, is accepted and treated as
+  a `system` message on every provider (Anthropic's and Gemini's system field included).
 - Cached prompt tokens: OpenAI's and Gemini's automatic prompt-cache hits are recorded on each
   request (`cached_prompt_tokens`, migration 0003) and costed at an optional cached rate,
   `lgw prices add ... --cached-input USD_PER_MTOK`. Prices without it charge them in full. Responses

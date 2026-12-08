@@ -137,6 +137,34 @@ async def test_conflicting_output_caps_are_rejected(
     assert "max_completion_tokens" in error["message"]
 
 
+@pytest.mark.parametrize("provider", ["openai", "anthropic"])
+async def test_a_developer_message_is_a_system_message(
+    client: httpx.AsyncClient, api_key: str, seed_route, seed_price, upstream, provider
+) -> None:
+    seen: dict = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["payload"] = json.loads(request.content)
+        if provider == "openai":
+            return httpx.Response(200, json=openai_response())
+        return httpx.Response(200, json=ANTHROPIC_RESPONSE)
+
+    seed_route(provider=provider, provider_model="m-upstream")
+    seed_price(provider=provider, provider_model="m-upstream")
+    upstream(handler)
+    developer = {"role": "developer", "content": "Answer in French."}
+    body = dict(BODY, messages=[developer, *BODY["messages"]])
+
+    response = await client.post("/v1/chat/completions", headers=auth(api_key), json=body)
+
+    assert response.status_code == 200
+    if provider == "openai":
+        assert seen["payload"]["messages"][0] == {"role": "system", "content": "Answer in French."}
+    else:
+        assert seen["payload"]["system"] == "Answer in French."
+        assert [m["role"] for m in seen["payload"]["messages"]] == ["user"]
+
+
 async def test_unknown_model_returns_404(client: httpx.AsyncClient, api_key: str, upstream) -> None:
     response = await client.post("/v1/chat/completions", headers=auth(api_key), json=BODY)
     assert response.status_code == 404
