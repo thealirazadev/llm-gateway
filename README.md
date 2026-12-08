@@ -54,6 +54,7 @@ cp .env.example .env                      # then set the provider keys you route
 uv run alembic upgrade head               # create the schema
 uv run python -m app.cli keys create --name dev   # prints the key once
 uv run python -m app.cli prices add openai gpt-4.1-mini --input 0.40 --output 1.60 --cached-input 0.10
+uv run python -m app.cli routes set gpt-4.1-mini openai:gpt-4.1-mini   # public name -> provider model
 uv run uvicorn app.main:app               # serves on http://127.0.0.1:8000
 ```
 
@@ -63,6 +64,8 @@ Or with Docker (SQLite lives on the `/data` volume; the container migrates on st
 docker build -t llm-gateway .
 docker run -d --name lgw -p 8000:8000 --env-file .env -v lgw-data:/data llm-gateway
 docker exec lgw lgw keys create --name dev
+docker exec lgw lgw prices add openai gpt-4.1-mini --input 0.40 --output 1.60
+docker exec lgw lgw routes set gpt-4.1-mini openai:gpt-4.1-mini
 ```
 
 Then point any OpenAI client at the gateway:
@@ -115,8 +118,9 @@ then commits the actual cost or releases the hold. A request that does not fit g
 `insufficient_quota`. Holds left by a crash are released by a sweeper after
 `LGW_RESERVATION_TTL_SECONDS`.
 
-Add a price row for every routed `provider`/`provider_model` pair, otherwise the request is
-served but costed at zero with a `prices.missing` error in the log.
+Every routed `provider`/`provider_model` pair needs a price row: `lgw routes set` refuses a route
+without one, and the gateway refuses to start while an active route lacks one or its provider
+key.
 
 `GET /v1/models` lists every public model that has at least one active route.
 

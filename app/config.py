@@ -38,7 +38,6 @@ class Settings(BaseSettings):
     lgw_cache_max_entries_per_key: int = 2000
 
     lgw_max_body_kb: int = 256
-    lgw_log_bodies: bool = False
 
 
 @lru_cache(maxsize=1)

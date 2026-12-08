@@ -24,7 +24,6 @@ Supported: the `main` branch.
   cached answer naming a placeholder the current request cannot restore is never served.
 - **Input limits.** Bodies over `LGW_MAX_BODY_KB` are rejected before parsing; unsupported
   parameters are rejected with a precise error.
-- **Logs.** Structured JSON with request ids; no prompt bodies unless `LGW_LOG_BODIES` is set,
-  and then only redacted text.
+- **Logs.** Structured JSON with request ids; prompt and response bodies are never logged.
 - **Deployment.** The server does not terminate TLS: put it behind an HTTPS reverse proxy. The
   Docker image runs as a non-root user and keeps SQLite on the `/data` volume.
