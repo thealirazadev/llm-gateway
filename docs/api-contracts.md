@@ -53,8 +53,11 @@ inside a final SSE `data:` event (see Streaming).
 ## POST /v1/chat/completions
 
 OpenAI chat request shape, text content only. Accepted fields: `model`, `messages` (roles
-`system` | `user` | `assistant`, string `content`), `stream`, `stream_options.include_usage`,
-`temperature`, `top_p`, `max_tokens`, `stop`. Any other field: 400 `unsupported_parameter`.
+`system` | `user` | `assistant` | `tool`, string `content`, `tool_calls` on assistant messages,
+`tool_call_id` on tool messages), `stream`, `stream_options.include_usage`, `temperature`,
+`top_p`, `max_tokens` or `max_completion_tokens` (the same output cap under OpenAI's newer name;
+both with different values: 400 `invalid_request`), `stop`, `tools`, `tool_choice`,
+`parallel_tool_calls`. Any other field: 400 `unsupported_parameter`.
 
 ### Request
 

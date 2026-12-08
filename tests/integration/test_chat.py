@@ -10,6 +10,7 @@ from app.db import session_scope
 from app.models import Attempt, utcnow
 from app.models import Request as RequestRow
 from tests.conftest import openai_response
+from tests.integration.test_anthropic import RESPONSE as ANTHROPIC_RESPONSE
 
 BODY = {"model": "gpt-4.1-mini", "messages": [{"role": "user", "content": "hi"}]}
 
@@ -94,6 +95,46 @@ async def test_upstream_call_uses_the_route_provider_model_and_supported_fields(
     assert seen["payload"]["temperature"] == 0.2
     assert "stop" not in seen["payload"]
     assert seen["auth"] == "Bearer sk-test-openai"
+
+
+@pytest.mark.parametrize(
+    ("provider", "field"),
+    [("openai", "max_completion_tokens"), ("anthropic", "max_tokens")],
+)
+async def test_max_completion_tokens_is_the_output_cap_on_every_provider(
+    client: httpx.AsyncClient, api_key: str, seed_route, seed_price, upstream, provider, field
+) -> None:
+    seen: dict = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["payload"] = json.loads(request.content)
+        if provider == "openai":
+            return httpx.Response(200, json=openai_response())
+        return httpx.Response(200, json=ANTHROPIC_RESPONSE)
+
+    seed_route(provider=provider, provider_model="m-upstream")
+    seed_price(provider=provider, provider_model="m-upstream")
+    upstream(handler)
+
+    body = dict(BODY, max_completion_tokens=300)
+    response = await client.post("/v1/chat/completions", headers=auth(api_key), json=body)
+
+    assert response.status_code == 200
+    assert seen["payload"][field] == 300
+
+
+async def test_conflicting_output_caps_are_rejected(
+    client: httpx.AsyncClient, api_key: str, seed_route
+) -> None:
+    seed_route()
+    body = dict(BODY, max_tokens=100, max_completion_tokens=300)
+
+    response = await client.post("/v1/chat/completions", headers=auth(api_key), json=body)
+
+    assert response.status_code == 400
+    error = response.json()["error"]
+    assert error["code"] == "invalid_request"
+    assert "max_completion_tokens" in error["message"]
 
 
 async def test_unknown_model_returns_404(client: httpx.AsyncClient, api_key: str, upstream) -> None:
