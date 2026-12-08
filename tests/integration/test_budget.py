@@ -8,6 +8,7 @@ import pytest
 from sqlalchemy import select
 
 from app.auth import generate_key
+from app.config import get_settings
 from app.db import session_scope
 from app.models import BudgetPeriod, Reservation, VirtualKey, utcnow
 from app.models import Request as RequestRow
@@ -287,6 +288,34 @@ async def test_sweeper_releases_a_hold_that_was_never_settled(budget_key, db) ->
     with session_scope() as session:
         request = session.scalar(select(RequestRow))
     assert (request.status, request.error_code) == ("failed", "swept")
+
+
+async def test_sweeper_closes_a_stale_row_of_a_key_without_a_budget(api_key, db) -> None:
+    """A key without a budget holds no reservation, so a crash mid-request used to leave its
+    row in_flight forever, counted by `lgw usage` and never finalized."""
+    ttl = timedelta(seconds=get_settings().lgw_reservation_ttl_seconds)
+    with session_scope() as session:
+        key = session.scalar(select(VirtualKey))
+        for request_id, age in (("01STALE", ttl + timedelta(seconds=1)), ("01FRESH", ttl / 2)):
+            session.add(
+                RequestRow(
+                    id=request_id.ljust(26, "0"),
+                    key_id=key.id,
+                    model="gpt-4.1-mini",
+                    status="in_flight",
+                    streamed=False,
+                    cache_hit=False,
+                    created_at=utcnow() - age,
+                )
+            )
+
+    sweep_stale_reservations()
+
+    with session_scope() as session:
+        rows = {
+            row.id[:7]: (row.status, row.error_code) for row in session.scalars(select(RequestRow))
+        }
+    assert rows == {"01STALE": ("failed", "swept"), "01FRESH": ("in_flight", None)}
 
 
 async def test_request_without_max_tokens_is_capped_upstream_at_what_it_held(
