@@ -20,7 +20,6 @@ Request pipeline (FastAPI, async)
         |     from the stream, commit on completion or disconnect
         v
 SQLite (WAL): keys, routes, prices, budget_periods, reservations, requests, attempts, cache
-Redis (optional): exact-cache accelerator only, never source of truth
 Background: stale-reservation sweeper, cache TTL eviction
 Admin CLI (lgw): keys / routes / prices / usage, direct DB access, no HTTP
 ```
@@ -162,8 +161,8 @@ lack a price row: an un-costable request cannot occur at runtime.
 Two layers, both scoped to `(key_id, model)` so entries can never leak across tenants:
 
 1. **Exact layer.** Key: SHA-256 over canonical JSON of redacted messages, model, and sampling
-   params. SQLite `cache_entries` is the source of truth; with `REDIS_URL` set, Redis mirrors
-   this layer as a TTL accelerator, and any Redis error degrades silently (warning) to SQLite.
+   params, looked up in SQLite `cache_entries`. A Redis accelerator for this layer is planned
+   but not implemented; `REDIS_URL` is not read yet.
 2. **Semantic layer.** The redacted prompt is embedded via `LGW_EMBEDDING_PROVIDER` /
    `LGW_EMBEDDING_MODEL`; the gateway scans the newest `LGW_CACHE_SCAN_LIMIT` entries for the
    key/model with pure-Python cosine similarity (no numpy; acceptable at the default bound of
@@ -192,7 +191,7 @@ fabricate values. Only successful, non-cut-off responses are cached; entries exp
 | Stream ends without usage | Conservative estimate, `tokens_estimated = true`, cost committed from it. |
 | First request of a month (period row missing) | `INSERT OR IGNORE` then reserve; the unique index makes the concurrent race harmless. |
 | Crash between reserve and commit | Sweeper releases after TTL, row `failed(swept)`; budget frees itself without operator action. A key without a budget gets the same row outcome after the TTL. |
-| Redis down / embedding call fails | Warning logged; exact cache served from SQLite / semantic layer skipped for that request; no request ever fails because of the cache. |
+| Embedding call fails / cache read fails | Warning logged; semantic layer skipped / request treated as a miss; no request ever fails because of the cache. |
 | Audit write fails at finalize | The response already sent is not withdrawn; loud log with request id. Budget commit and audit finalize share one transaction, so money and audit cannot diverge. |
 | No price row for a routed model | Refused at startup and by `lgw routes set`; cannot occur at request time. |
 | SQLite busy under concurrency | WAL mode, `busy_timeout` 5000 ms, short write transactions; contention shows as latency, not errors. |
@@ -208,7 +207,7 @@ fabricate values. Only successful, non-cut-off responses are cached; entries exp
   to zero when idle (reconciled by `lgw usage --verify`).
 - `prices` rows are immutable; every costed request references the price row it used.
 - The placeholder map is process-memory only; no unredacted prompt, response, or PII value is
-  written to the database, logs, Redis, or the embedding API.
+  written to the database, logs, or the embedding API.
 - Cache entries are read and written only under the requesting key's `(key_id, model)` scope.
 - Every authenticated request has exactly one `requests` row ending `ok`, `failed`, or `cut_off`.
 
@@ -221,8 +220,6 @@ fabricate values. Only successful, non-cut-off responses are cached; entries exp
   budget reservation trivially atomic; the throughput ceiling is acceptable and documented.
 - **httpx** - Async client with per-request timeouts, native response streaming, and hermetic
   tests via `MockTransport`. No provider SDKs: translation stays explicit and testable.
-- **redis-py (optional import)** - Loaded only when `REDIS_URL` is set; the default install runs
-  with zero non-Python infrastructure.
 - **pytest + pytest-asyncio, uv, ruff, black** - Hermetic async tests; locking, linting, and
   formatting matching the sibling Python projects.
 
@@ -359,16 +356,16 @@ llm-gateway/
 
 ## External dependencies and required env vars
 
-Runtime services: none required beyond the provider APIs the operator routes to. Redis is
-optional. Variables (see `.env.example`):
+Runtime services: none required beyond the provider APIs the operator routes to. Variables (see
+`.env.example`):
 
 | Variable | Purpose |
 |---|---|
 | `DATABASE_URL` | SQLite path, e.g. `sqlite:///data/gateway.db`. |
 | `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` / `GEMINI_API_KEY` | Upstream credentials; required only for providers present in routes. |
-| `REDIS_URL` | Optional; enables the exact-cache accelerator. |
+| `REDIS_URL` | Reserved for the planned Redis cache accelerator; not read yet. |
 | `LGW_EMBEDDING_PROVIDER` / `LGW_EMBEDDING_MODEL` | Optional; enables the semantic cache layer. |
-| `LGW_CONNECT_TIMEOUT_SECONDS` / `LGW_UPSTREAM_TIMEOUT_SECONDS` | Upstream connect timeout (default 5); read timeout, non-stream (default 120), per-chunk gap for streams (default 60). |
+| `LGW_CONNECT_TIMEOUT_SECONDS` / `LGW_UPSTREAM_TIMEOUT_SECONDS` | Upstream connect timeout (default 5); read timeout (default 120), which for streams is the longest gap between chunks. |
 | `LGW_DEFAULT_MAX_OUTPUT_TOKENS` | Output cap sent to every provider when the client omits `max_tokens`, and used for the budget estimate (default 1024). |
 | `LGW_RESERVATION_TTL_SECONDS` | Sweeper threshold (default 900). |
 | `LGW_CACHE_SIMILARITY_THRESHOLD` / `LGW_CACHE_TTL_HOURS` / `LGW_CACHE_SCAN_LIMIT` / `LGW_CACHE_MAX_ENTRIES_PER_KEY` | Cache tuning (defaults 0.93 / 24 / 512 / 2000). |

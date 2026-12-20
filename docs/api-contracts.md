@@ -165,8 +165,8 @@ Lists public models that have at least one active route, OpenAI list shape:
 ## GET /health
 
 Public, no auth. `200 {"status": "ok"}` when the process is up and the database answers a trivial
-query; `503 {"status": "degraded"}` otherwise. Redis state never affects health (it is optional
-by design).
+query; `503 {"status": "degraded"}` otherwise. Nothing else is checked: provider outages are
+handled by failover, not reported here.
 
 ---
 
