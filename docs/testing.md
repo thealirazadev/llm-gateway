@@ -2,7 +2,7 @@
 
 ## Strategy
 
-- **Hermetic by default.** pytest never touches a live provider, Redis, or the network. Upstreams
+- **Hermetic by default.** pytest never touches a live provider or the network. Upstreams
   are `httpx.MockTransport` fixtures replaying recorded wire shapes (OpenAI, Anthropic, Gemini,
   success and failure, streamed and not); the embedding provider is a deterministic fake that
   maps known strings to fixed vectors so similarity thresholds are testable exactly.
@@ -36,8 +36,8 @@
   assert admitted count, 429s, and `spent + reserved` cap invariant sampled during the run.
 - Streaming lifecycle: usage captured from stream, `include_usage` forwarding rule, client
   disconnect -> `cut_off` with committed cost, upstream mid-stream death -> SSE error event.
-- Cache tiers end to end: exact hit, semantic hit, scoping across keys, Redis-down degradation
-  (fake redis client that raises), streamed hit replay.
+- Cache tiers end to end: exact hit, semantic hit, scoping across keys, embedding-outage
+  degradation to a normal upstream call, streamed hit replay.
 - Auth and errors: every documented error code produced by at least one test; envelope shape
   asserted everywhere.
 - CLI: commands run via their entry function against the test DB; table and `--json` output
