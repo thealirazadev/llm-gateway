@@ -38,6 +38,9 @@ FINISH_REASONS = {
     "SAFETY": "content_filter",
     "RECITATION": "content_filter",
     "PROHIBITED_CONTENT": "content_filter",
+    "BLOCKLIST": "content_filter",
+    "SPII": "content_filter",
+    "IMAGE_SAFETY": "content_filter",
 }
 
 TOOL_MODES = {"auto": "AUTO", "required": "ANY", "none": "NONE"}

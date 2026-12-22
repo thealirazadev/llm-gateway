@@ -95,7 +95,14 @@ def test_anthropic_response_becomes_the_canonical_shape() -> None:
 
 @pytest.mark.parametrize(
     ("stop_reason", "expected"),
-    [("end_turn", "stop"), ("max_tokens", "length"), ("stop_sequence", "stop"), ("weird", None)],
+    [
+        ("end_turn", "stop"),
+        ("max_tokens", "length"),
+        ("model_context_window_exceeded", "length"),
+        ("stop_sequence", "stop"),
+        ("refusal", "content_filter"),
+        ("weird", None),
+    ],
 )
 def test_anthropic_finish_reasons_map_to_openai_values(stop_reason: str, expected: str) -> None:
     payload = dict(ANTHROPIC_RESPONSE, stop_reason=stop_reason)
@@ -166,7 +173,14 @@ def test_gemini_response_becomes_the_canonical_shape() -> None:
 
 @pytest.mark.parametrize(
     ("reason", "expected"),
-    [("STOP", "stop"), ("MAX_TOKENS", "length"), ("SAFETY", "content_filter"), ("OTHER", None)],
+    [
+        ("STOP", "stop"),
+        ("MAX_TOKENS", "length"),
+        ("SAFETY", "content_filter"),
+        ("BLOCKLIST", "content_filter"),
+        ("SPII", "content_filter"),
+        ("OTHER", None),
+    ],
 )
 def test_gemini_finish_reasons_map_to_openai_values(reason: str, expected: str) -> None:
     payload = {

@@ -32,6 +32,8 @@ FINISH_REASONS = {
     "end_turn": "stop",
     "stop_sequence": "stop",
     "max_tokens": "length",
+    # The prompt and the answer filled the model's context window before max_tokens was hit.
+    "model_context_window_exceeded": "length",
     "refusal": "content_filter",
 }
 
