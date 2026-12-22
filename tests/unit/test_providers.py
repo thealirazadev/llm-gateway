@@ -110,9 +110,29 @@ def test_anthropic_finish_reasons_map_to_openai_values(stop_reason: str, expecte
     assert result.response.choices[0].finish_reason == expected
 
 
-def test_anthropic_empty_content_is_a_bad_response() -> None:
-    with pytest.raises(ValueError):
-        ANTHROPIC.parse_response(dict(ANTHROPIC_RESPONSE, content=[]), "01J2ZK", "claude-sonnet")
+def test_anthropic_empty_content_is_an_empty_answer() -> None:
+    # Anthropic documents an empty end_turn reply as a real answer. It was billed, so it must be
+    # costed rather than failed over to a second provider.
+    result = ANTHROPIC.parse_response(
+        dict(ANTHROPIC_RESPONSE, content=[]), "01J2ZK", "claude-sonnet"
+    )
+    assert result.response.choices[0].message.content == ""
+    assert result.response.choices[0].finish_reason == "stop"
+    assert result.completion_tokens == 96
+
+
+@pytest.mark.parametrize("content", [None, "Hello", {"type": "text"}])
+def test_anthropic_content_that_is_not_a_block_list_is_a_bad_response(content: object) -> None:
+    with pytest.raises(TypeError):
+        ANTHROPIC.parse_response(
+            dict(ANTHROPIC_RESPONSE, content=content), "01J2ZK", "claude-sonnet"
+        )
+
+
+def test_anthropic_missing_content_is_a_bad_response() -> None:
+    payload = {k: v for k, v in ANTHROPIC_RESPONSE.items() if k != "content"}
+    with pytest.raises(KeyError):
+        ANTHROPIC.parse_response(payload, "01J2ZK", "claude-sonnet")
 
 
 def test_anthropic_error_message_is_extracted() -> None:

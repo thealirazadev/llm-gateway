@@ -208,7 +208,9 @@ class AnthropicProvider(Provider):
         usage = payload.get("usage") or {}
         prompt_tokens, cached_tokens, written_tokens = _prompt_usage(usage)
         completion_tokens = int(usage.get("output_tokens", 0))
-        blocks = payload.get("content") or []
+        blocks = payload["content"]
+        if not isinstance(blocks, list):
+            raise TypeError("response content is not a list of blocks")
         text = "".join(
             str(block.get("text", "")) for block in blocks if block.get("type") == "text"
         )
@@ -244,8 +246,6 @@ class AnthropicProvider(Provider):
                 "usage": Usage.of(prompt_tokens, completion_tokens, cached_tokens, written_tokens),
             }
         )
-        if not payload.get("content"):
-            raise ValueError("response contained no content blocks")
         return ProviderResult(
             response=response,
             prompt_tokens=prompt_tokens,

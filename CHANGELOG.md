@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Fix: an Anthropic reply with no content blocks (an empty `end_turn`, which Anthropic documents
+  as a normal outcome) is returned as an empty answer and costed. It was treated as a malformed
+  response, so the request failed over and a second provider was paid while the first call's
+  cost was never recorded. Streams already handled it this way.
+- Fix: Anthropic's `model_context_window_exceeded` stop maps to `length`, and Gemini's
+  `BLOCKLIST`, `SPII` and `IMAGE_SAFETY` blocks map to `content_filter`. They came back as a
+  null finish reason, or as `stop` when streamed, so a filtered or truncated answer looked
+  complete.
+
 - Fix: budget holds are rounded up to whole micro-dollars. A finer hold was added to a key's
   `reserved_usd` in full but released as its rounded stored amount, so almost every request left
   up to $0.0000005 reserved for the rest of the month. Migration 0005 recomputes `reserved_usd`
