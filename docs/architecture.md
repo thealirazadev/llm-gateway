@@ -114,7 +114,9 @@ State lives in `budget_periods` (one row per key per UTC calendar month, created
   actual cost to `spent_usd` but skips the `reserved_usd` decrement the sweep already made:
   spend is never lost, reserved never goes negative.
 - **Reconciliation invariant** (`lgw usage --verify`, also tested): per key and month,
-  `spent_usd == SUM(requests.cost_usd)`, and `reserved_usd == 0` when nothing is in flight.
+  `spent_usd == SUM(requests.cost_usd)` over the requests that reserved against that month's
+  budget, and `reserved_usd == 0` when nothing is in flight. Requests a key made before it had
+  a budget never touched `spent_usd`, so they are not part of the sum.
 
 ## Provider translation
 

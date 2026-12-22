@@ -384,3 +384,28 @@ async def test_request_without_max_tokens_is_capped_upstream_at_what_it_held(
     # 1024 default output tokens at $1000 per million.
     assert Decimal(seen["held"]) == Decimal("1.024")
     assert seen["payload"]["max_completion_tokens"] == 1024
+
+
+async def test_verify_ignores_requests_made_before_the_key_had_a_budget(
+    client: httpx.AsyncClient, api_key: str, seed_route, seed_price, upstream
+) -> None:
+    from sqlalchemy import update
+
+    from app.services.usage import reconcile
+
+    seed_route()
+    seed_price()
+    upstream(lambda request: httpx.Response(200, json=openai_response()))
+    before = await client.post("/v1/chat/completions", headers=auth(api_key), json=BODY)
+    # What `lgw keys set-budget` does, partway through the month.
+    with session_scope() as session:
+        session.execute(update(VirtualKey).values(monthly_budget_usd=Decimal("10")))
+    after = await client.post("/v1/chat/completions", headers=auth(api_key), json=BODY)
+    assert before.status_code == after.status_code == 200
+
+    with session_scope() as session:
+        (check,) = reconcile(session, utcnow().strftime("%Y-%m"))
+        costs = [row.cost_usd for row in session.scalars(select(RequestRow))]
+    assert all(cost > 0 for cost in costs) and len(costs) == 2
+    assert check.spent_usd == Decimal(str(costs[1])) == check.requests_usd
+    assert check.ok

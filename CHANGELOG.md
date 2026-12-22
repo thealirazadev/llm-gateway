@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Fix: `lgw usage --verify` compares a month's spend with the requests that reserved against
+  that month's budget. It summed every request of the month, so a key whose budget was set
+  partway through a month reported a MISMATCH and exit 1 for the requests made before.
 - Fix: tool call arguments are redacted value by value inside their JSON. Redacting the raw
   text turned a bare number that passes the card check (a 13-digit millisecond timestamp does
   one time in ten) into an unquoted placeholder, so the arguments were no longer JSON: an

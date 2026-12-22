@@ -7,7 +7,7 @@ from decimal import Decimal
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
-from app.models import BudgetPeriod, VirtualKey
+from app.models import BudgetPeriod, Reservation, VirtualKey
 from app.models import Request as RequestRow
 
 ZERO = Decimal("0")
@@ -72,22 +72,31 @@ def usage_report(session: Session, month: str, key_name: str | None = None) -> l
 
 
 def reconcile(session: Session, month: str) -> list[Reconciliation]:
-    """Compare each budgeted key's committed spend with the cost of its requests that month."""
-    start, end = month_bounds(month)
+    """Compare each budgeted key's committed spend with the cost of the requests held against it.
+
+    Only requests that reserved against the month's budget count: a key's requests from before
+    it had a budget never touched spent_usd, so counting every request of the month reported a
+    mismatch for any key whose budget was set partway through it. Going by the reservation also
+    files a request by the period it was charged to, even when it began just before midnight.
+    """
+    month_bounds(month)  # validates the month
     periods = session.execute(
-        select(VirtualKey.id, VirtualKey.name, BudgetPeriod.spent_usd, BudgetPeriod.reserved_usd)
+        select(
+            BudgetPeriod.id,
+            VirtualKey.name,
+            BudgetPeriod.spent_usd,
+            BudgetPeriod.reserved_usd,
+        )
         .join(VirtualKey, VirtualKey.id == BudgetPeriod.key_id)
         .where(BudgetPeriod.period == month)
         .order_by(VirtualKey.name)
     ).all()
     results = []
-    for key_id, name, spent, reserved in periods:
+    for period_id, name, spent, reserved in periods:
         total = session.scalar(
-            select(func.coalesce(func.sum(RequestRow.cost_usd), 0)).where(
-                RequestRow.key_id == key_id,
-                RequestRow.created_at >= start,
-                RequestRow.created_at < end,
-            )
+            select(func.coalesce(func.sum(RequestRow.cost_usd), 0))
+            .join(Reservation, Reservation.request_id == RequestRow.id)
+            .where(Reservation.period_id == period_id)
         )
         results.append(
             Reconciliation(

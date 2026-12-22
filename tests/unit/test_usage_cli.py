@@ -8,7 +8,7 @@ import pytest
 from app.auth import generate_key
 from app.cli import main
 from app.db import session_scope
-from app.models import BudgetPeriod, VirtualKey, utcnow
+from app.models import BudgetPeriod, Reservation, VirtualKey, utcnow
 from app.models import Request as RequestRow
 
 
@@ -46,14 +46,26 @@ def seed(spent: str = "0.300000") -> None:
                     created_at=when,
                 )
             )
-        session.add(
-            BudgetPeriod(
-                key_id=key.id,
-                period="2026-07",
-                spent_usd=Decimal(spent),
-                reserved_usd=Decimal("0"),
-            )
+        period = BudgetPeriod(
+            key_id=key.id,
+            period="2026-07",
+            spent_usd=Decimal(spent),
+            reserved_usd=Decimal("0"),
         )
+        session.add(period)
+        session.flush()
+        # The two July requests were held against the July budget and committed.
+        for n in (0, 1):
+            session.add(
+                Reservation(
+                    request_id=f"01REQUEST{n:017d}",
+                    period_id=period.id,
+                    amount_usd=Decimal("1"),
+                    state="committed",
+                    created_at=utcnow(),
+                    expires_at=utcnow(),
+                )
+            )
 
 
 def run(db: Path, *args: str) -> int:

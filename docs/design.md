@@ -46,7 +46,7 @@ non-TTY stdout both disable the minimal color use (status column only).
   defaults to now; a past timestamp is allowed (backfill) with a stderr warning that existing
   request rows are not re-costed.
 - **usage** prints one table per key: month, requests, cache hits, prompt/completion tokens,
-  cost USD (4 decimals), plus a totals row. `--verify` recomputes `SUM(cost_usd)` per period and
+  cost USD (4 decimals), plus a totals row. `--verify` recomputes `SUM(cost_usd)` of the requests held against each period and
   compares to `spent_usd`, printing `ok` per row or a discrepancy report; any mismatch exits 1.
 
 ## Output format
