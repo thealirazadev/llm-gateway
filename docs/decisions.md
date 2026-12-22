@@ -19,12 +19,14 @@ the provider, so building it in three adapters would have triplicated the framin
 ## 3. The failover boundary is the first byte sent to the client
 
 Before any byte reaches the client, every failover trigger (timeout, connection failure, 5xx,
-429) is safe: the failed attempt produced no billable success and no visible output. After the
+429) is safe for the client: the failed attempt produced no visible output. It is not always free:
+a read timeout or a malformed 200 can come after the provider did, and billed, the work, and the
+gateway cannot see that cost. After the
 first byte, switching providers would emit duplicated or inconsistent content and could bill two
 providers for one request. So a mid-stream failure ends the stream with an SSE error event and
 commits cost for the tokens actually consumed. The streaming attempt row is written once, at
 stream end, with the outcome the stream reached. Cost always derives from exactly one attempt,
-which is what makes "never billed twice" hold.
+so the gateway never records two providers' costs for one request.
 
 ## 4. Provider credential errors fail over and are never relayed
 

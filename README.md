@@ -23,7 +23,7 @@ The full target feature set; the status section below says what is implemented t
 - Virtual keys with per-key monthly USD budgets enforced by atomic reservation: concurrent
   requests cannot race past the cap.
 - Priority-ordered provider routing with automatic failover on timeout, connection failure, 5xx,
-  and rate limit, designed so failover can never double-bill.
+  and rate limit, and never after the first byte of an answer reaches the client.
 - SSE streaming passthrough that still captures exact token counts and cost, including on client
   disconnect.
 - Cost tracking per request from an append-only, versioned price table: historical reports never
@@ -40,7 +40,7 @@ The full target feature set; the status section below says what is implemented t
 ## Stack
 
 - Python 3.12, FastAPI, Pydantic
-- SQLite via SQLAlchemy 2.x (Alembic migrations); optional Redis as a cache accelerator only
+- SQLite via SQLAlchemy 2.x (Alembic migrations); no Redis or other service required
 - httpx for upstream calls (no provider SDKs)
 - pytest + pytest-asyncio; uv, ruff, black
 
@@ -92,7 +92,8 @@ format; the gateway translates the request, the response, the stream, and the er
 | `gemini` | `GEMINI_API_KEY` | `generateContent` | System messages hoisted to `systemInstruction`; the `assistant` role becomes `model`; sampling moves into `generationConfig`. |
 
 Finish reasons are normalised to `stop`, `length`, `tool_calls`, and `content_filter` regardless
-of provider, and token counts always come from what the provider reported, streams included.
+of provider, and token counts come from what the provider reported, streams included (a stream
+that dies before reporting usage is estimated and flagged, see Streaming).
 
 Tool calling works the same on every provider: send OpenAI `tools`, `tool_choice`, and tool
 turns, and get OpenAI `tool_calls` back, streamed as indexed deltas. The gateway translates to
@@ -106,7 +107,8 @@ A public model name maps to one or more provider models through `model_routes`, 
 order given. A timeout, connection failure, 5xx, 429, a rejected provider key (401/403, or
 Gemini's 400 `API_KEY_INVALID`), or a 404 for a provider model the provider does not have (retired
 or misspelled) moves on to the next route; any other 4xx is returned to the client without
-failover. Only the route that answered is billed:
+failover. Only the route that answered is costed. A provider may still bill an attempt that
+timed out or returned a malformed body after doing the work; that cost is not recorded:
 
 ```bash
 uv run lgw routes set claude-sonnet anthropic:claude-3-5-haiku-latest openai:gpt-4.1-mini

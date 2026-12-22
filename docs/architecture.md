@@ -201,7 +201,8 @@ fabricate values. Only successful, non-cut-off responses are cached; entries exp
 - A reservation transitions exactly once, `held -> committed` or `held -> released`, enforced by
   conditional UPDATE on `state`; commit, release, and sweep race safely to one winner.
 - At most one attempt per request is `ok`; `cost_usd` derives only from that attempt's usage and
-  exactly one price row. Failed attempts never contribute cost: failover cannot double-bill.
+  exactly one price row. Failed attempts never contribute recorded cost (a provider may still bill
+  one that timed out after doing the work).
 - No failover and no retry after the first response byte reaches the client.
 - Per key and month, `spent_usd` equals summed `requests.cost_usd`, and `reserved_usd` returns
   to zero when idle (reconciled by `lgw usage --verify`).
