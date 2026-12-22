@@ -44,9 +44,13 @@ def no_choices(request: httpx.Request) -> httpx.Response:
     return httpx.Response(200, json={"id": "x", "choices": [], "usage": {}})
 
 
+def null_message(request: httpx.Request) -> httpx.Response:
+    return httpx.Response(200, json={"id": "x", "choices": [{"message": None}], "usage": {}})
+
+
 @pytest.mark.parametrize(
     "failure",
-    [500, 429, 401, 403, 404, connect_timeout, no_choices],
+    [500, 429, 401, 403, 404, connect_timeout, no_choices, null_message],
     ids=[
         "5xx",
         "429",
@@ -55,6 +59,7 @@ def no_choices(request: httpx.Request) -> httpx.Response:
         "retired-model",
         "timeout",
         "malformed-200",
+        "null-message",
     ],
 )
 async def test_retryable_failure_fails_over_and_bills_only_the_answering_route(

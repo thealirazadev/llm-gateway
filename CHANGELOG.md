@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Fix: a 200 response with a null where an object belongs (`"message": null` in a choice, say)
+  is a malformed response that fails over. It raised an unhandled error: the client got a 500
+  and the request row stayed `in_flight` until the sweeper closed it.
 - Fix: a stream that an upstream accepted with 200 and then failed before its first event (an
   Anthropic `overloaded_error` event, an OpenAI error payload, an empty body, a read timeout or
   a dropped connection) now fails over to the next route. The gateway waits for that first event

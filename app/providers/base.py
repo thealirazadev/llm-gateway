@@ -229,7 +229,8 @@ async def call_provider(
         )
     try:
         result = provider.parse_response(payload, request_id, body.model)
-    except (ValidationError, KeyError, TypeError, ValueError) as exc:
+    except (ValidationError, KeyError, TypeError, ValueError, AttributeError) as exc:
+        # AttributeError: a field the parser reads with .get() came back as null or a list.
         logger.warning(
             "upstream.bad_response",
             extra={"provider": provider.name, "reason": str(exc)[:UPSTREAM_EXCERPT_CHARS]},
