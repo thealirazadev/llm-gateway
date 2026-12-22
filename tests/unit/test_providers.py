@@ -202,6 +202,25 @@ def test_gemini_hoists_system_and_renames_the_assistant_role() -> None:
     }
 
 
+def test_gemini_leaves_out_empty_answers_that_it_would_refuse() -> None:
+    request = ChatCompletionRequest.model_validate(
+        {
+            "model": "gemini-flash",
+            "messages": [
+                {"role": "user", "content": "Hello"},
+                {"role": "assistant", "content": ""},
+                {"role": "user", "content": "Again"},
+            ],
+        }
+    )
+
+    call = GEMINI.build_call(request, "gemini-2.5-flash")
+
+    assert call.payload["contents"] == [
+        {"role": "user", "parts": [{"text": "Hello"}, {"text": "Again"}]},
+    ]
+
+
 def test_gemini_stream_call_uses_the_sse_endpoint() -> None:
     call = GEMINI.build_stream_call(REQUEST, "gemini-2.0-flash")
     assert call.url.endswith("/models/gemini-2.0-flash:streamGenerateContent?alt=sse")

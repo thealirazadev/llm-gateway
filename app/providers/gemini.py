@@ -120,6 +120,10 @@ def _contents(body: ChatCompletionRequest) -> list[dict[str, Any]]:
             continue
         role = "model" if message.role == "assistant" else "user"
         plain = message.role != "tool" and not message.tool_calls
+        if plain and role == "model" and not message.content:
+            # Gemini refuses a request with an empty text part, which OpenAI accepts as an
+            # empty answer in the history; it says nothing, so it is left out.
+            continue
         parts = [{"text": message.content}] if plain else _parts(message, names)
         if contents and contents[-1]["role"] == role:
             contents[-1]["parts"].extend(parts)
