@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Fix: settings that cannot work are refused at startup: a timeout, output cap, reservation TTL
+  or body limit of 0 or less, a non-finite timeout, a negative cache size, and a similarity
+  threshold outside (0, 1]. A threshold of 0 or below served cached answers to unrelated
+  questions, and a zero timeout failed every upstream call, with nothing logged at startup.
 - Fix: a prompt Gemini blocks while streaming (a 200 chunk with `promptFeedback` and usage but
   no candidates) fails over, as the same request unstreamed already did. The opening role delta
   was sent for it, which committed the stream to Gemini and ended it with an error. A route is

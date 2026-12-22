@@ -2,6 +2,7 @@
 
 from functools import lru_cache
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Pinned upstream base URLs. Deliberately not configurable: the gateway must never
@@ -26,18 +27,21 @@ class Settings(BaseSettings):
     lgw_embedding_provider: str | None = None
     lgw_embedding_model: str | None = None
 
-    lgw_connect_timeout_seconds: float = 5.0
-    lgw_upstream_timeout_seconds: float = 120.0
+    # Bounded so a typo fails at startup instead of on every request: a zero timeout fails
+    # every upstream call, a zero output cap is refused by every provider, and a similarity
+    # threshold of 0 or below would serve a cached answer to an unrelated question.
+    lgw_connect_timeout_seconds: float = Field(default=5.0, gt=0, allow_inf_nan=False)
+    lgw_upstream_timeout_seconds: float = Field(default=120.0, gt=0, allow_inf_nan=False)
 
-    lgw_default_max_output_tokens: int = 1024
-    lgw_reservation_ttl_seconds: int = 900
+    lgw_default_max_output_tokens: int = Field(default=1024, ge=1)
+    lgw_reservation_ttl_seconds: int = Field(default=900, ge=1)
 
-    lgw_cache_similarity_threshold: float = 0.93
-    lgw_cache_ttl_hours: int = 24
-    lgw_cache_scan_limit: int = 512
-    lgw_cache_max_entries_per_key: int = 2000
+    lgw_cache_similarity_threshold: float = Field(default=0.93, gt=0, le=1, allow_inf_nan=False)
+    lgw_cache_ttl_hours: int = Field(default=24, ge=0)
+    lgw_cache_scan_limit: int = Field(default=512, ge=0)
+    lgw_cache_max_entries_per_key: int = Field(default=2000, ge=0)
 
-    lgw_max_body_kb: int = 256
+    lgw_max_body_kb: int = Field(default=256, ge=1)
 
 
 @lru_cache(maxsize=1)
