@@ -48,7 +48,11 @@ def _ensure_parent_dir(url: str) -> None:
 
 def build_engine(url: str) -> Engine:
     _ensure_parent_dir(url)
-    engine = create_engine(url, connect_args={"check_same_thread": False}, future=True)
+    # hide_parameters: a database error's text otherwise carries the statement's bound values,
+    # and those include cached answers, which must never reach a log line.
+    engine = create_engine(
+        url, connect_args={"check_same_thread": False}, future=True, hide_parameters=True
+    )
     event.listen(engine, "connect", _apply_pragmas)
     return engine
 

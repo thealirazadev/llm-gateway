@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Fix (privacy): database errors no longer carry the values bound to the failed statement. They
+  are logged as text, so a failed cache write (a locked database, say) wrote the cached answer
+  into the log, which the logging rules forbid.
 - Fix: settings that cannot work are refused at startup: a timeout, output cap, reservation TTL
   or body limit of 0 or less, a non-finite timeout, a negative cache size, and a similarity
   threshold outside (0, 1]. A threshold of 0 or below served cached answers to unrelated
