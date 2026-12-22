@@ -46,6 +46,11 @@ jobs:
       - name: Tests (coverage gate 90 percent)
         run: uv run pytest
 
+      - name: Migrations match the models
+        env:
+          DATABASE_URL: sqlite:///${{ runner.temp }}/migrations-check.db
+        run: uv run alembic upgrade head && uv run alembic check
+
   docker:
     runs-on: ubuntu-latest
     timeout-minutes: 15
