@@ -25,7 +25,7 @@ from app.errors import (
     server_error,
 )
 from app.logging import get_logger
-from app.models import Attempt, ModelRoute, VirtualKey, utcnow
+from app.models import ModelRoute, VirtualKey, utcnow
 from app.models import Request as RequestRow
 from app.providers.base import (
     OUTCOME_OK,
@@ -53,7 +53,7 @@ from app.services import cache
 from app.services.budget import finalizable_request, reserve, settle_request
 from app.services.cost import compute_cost, estimate_prompt_tokens, resolve_price
 from app.services.redaction import Redactor, restore
-from app.services.router import resolve_routes, run_attempts
+from app.services.router import record_attempt, resolve_routes, run_attempts
 from app.services.streaming import stream_completion
 
 router = APIRouter()
@@ -182,28 +182,6 @@ def _hold_budget(
         raise budget_exceeded()
 
 
-def _record_attempt(
-    request_id: str,
-    route: ModelRoute,
-    outcome: str,
-    status_code: int | None,
-    latency_ms: int | None,
-) -> None:
-    with session_scope() as session:
-        session.add(
-            Attempt(
-                request_id=request_id,
-                position=route.position,
-                provider=route.provider,
-                provider_model=route.provider_model,
-                outcome=outcome,
-                status_code=status_code,
-                latency_ms=latency_ms,
-                created_at=utcnow(),
-            )
-        )
-
-
 def _finalize(request_id: str, values: dict[str, Any]) -> None:
     """State transitions always name the expected prior state, never set it blindly."""
     with session_scope() as session:
@@ -215,10 +193,12 @@ def _finalize(request_id: str, values: dict[str, Any]) -> None:
         settle_request(session, request_id, Decimal("0"))
 
 
-def _commit_success(
+def _record_success(
     request_id: str, route: ModelRoute, result: ProviderResult, latency_ms: int
 ) -> Decimal:
+    """Write the winning attempt and commit its cost in one transaction, so neither lands alone."""
     with session_scope() as session:
+        record_attempt(session, request_id, route, OUTCOME_OK, 200, result.latency_ms)
         price = resolve_price(session, route.provider, route.provider_model)
         if price is None:
             logger.error(
@@ -255,14 +235,6 @@ def _commit_success(
         )
         settle_request(session, request_id, cost)
     return cost
-
-
-def _record_success(
-    request_id: str, route: ModelRoute, result: ProviderResult, latency_ms: int
-) -> Decimal:
-    """Write the winning attempt and commit its cost together, so neither lands alone."""
-    _record_attempt(request_id, route, OUTCOME_OK, 200, result.latency_ms)
-    return _commit_success(request_id, route, result, latency_ms)
 
 
 def _open_request(
