@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Fix (security): PII redaction scanned for an email address from every position of a long run
+  of letters, digits or dots, which is quadratic. A single authenticated request with one
+  256 KB string held the event loop, and so every other request, for minutes. A match now
+  starts only at the start of a run of address characters, so an address glued to the end of
+  another one with no separator is no longer picked out of it; every other address is redacted
+  as before.
+
 - Fix: an Anthropic reply with no content blocks (an empty `end_turn`, which Anthropic documents
   as a normal outcome) is returned as an empty answer and costed. It was treated as a malformed
   response, so the request failed over and a second provider was paid while the first call's

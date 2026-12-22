@@ -7,7 +7,12 @@ The placeholder map lives in request memory only (docs/architecture.md, "PII red
 import re
 from dataclasses import dataclass, field
 
-_EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
+# A match may only start where a local part starts. Without the lookbehind every position of a
+# long run of letters or digits rescans the rest of the run looking for an "@", which is
+# quadratic: one 256 KB prompt of such text held the event loop for minutes.
+_EMAIL = re.compile(
+    r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}"
+)
 # 13-19 digits, optionally grouped by single spaces or hyphens.
 _CARD = re.compile(r"(?<![\d-])\d(?:[ -]?\d){12,18}(?![\d-])")
 # E.164 or common separators: +44 20 7946 0958, (415) 555-0132, 415.555.0132, 555-0132.

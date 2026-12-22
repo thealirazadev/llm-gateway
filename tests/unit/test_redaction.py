@@ -1,3 +1,5 @@
+import time
+
 import pytest
 
 from app.services.redaction import Redactor, luhn_valid, restore
@@ -78,3 +80,21 @@ def test_mixed_card_grouping_is_one_placeholder_and_restores_verbatim():
     assert redacted == "Pay with <pii_card_1> today"
     assert redactor.placeholders == {"<pii_card_1>": "4111-1111 1111-1111"}
     assert restore(redacted, redactor.placeholders) == text
+
+
+@pytest.mark.parametrize("unit", ["a", "7", "a.", "x@y."])
+def test_a_body_sized_run_of_address_characters_redacts_in_linear_time(unit):
+    # Scanning for an "@" from every position of such a run was quadratic: 256 KB of it took
+    # minutes, all on the event loop. Linear, it takes milliseconds.
+    text = unit * (256 * 1024 // len(unit))
+    started = time.perf_counter()
+    Redactor().redact(text)
+    assert time.perf_counter() - started < 2
+
+
+def test_an_address_inside_a_long_run_of_text_is_still_found():
+    redactor = Redactor()
+    text = "x" * 5000 + " mail ana.o+tag@mail.example.org now " + "9" * 5000
+    redacted = redactor.redact(text)
+    assert "<pii_email_1>" in redacted
+    assert redactor.placeholders["<pii_email_1>"] == "ana.o+tag@mail.example.org"
