@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Fix: an empty assistant message in the history (`"content": ""`, which OpenAI accepts) is left
+  out of an Anthropic request instead of sent. Anthropic refuses a request with an empty turn,
+  so the same conversation that worked on OpenAI failed on an Anthropic route, or on failover to
+  one, with `upstream_rejected`.
 - Fix: `lgw usage --verify` compares a month's spend with the requests that reserved against
   that month's budget. It summed every request of the month, so a key whose budget was set
   partway through a month reported a MISMATCH and exit 1 for the requests made before.

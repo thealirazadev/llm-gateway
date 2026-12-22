@@ -87,6 +87,13 @@ def _messages(body: ChatCompletionRequest) -> list[dict[str, Any]]:
             continue
         role = "assistant" if message.role == "assistant" else "user"
         plain = message.role != "tool" and not message.tool_calls and message.cache_control is None
+        if plain and role == "assistant" and not message.content:
+            # OpenAI accepts an empty answer in the history (one that was cut off, say), but
+            # Anthropic refuses the whole request for it. It says nothing, so it is left out,
+            # and the user turns on either side of it merge like any two of one role. An empty
+            # user turn is still sent: leaving it out could end the request on an assistant
+            # turn, which Anthropic would continue as a prefill instead of answering.
+            continue
         if turns and turns[-1]["role"] == role:
             previous = turns[-1]
             if isinstance(previous["content"], str):

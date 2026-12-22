@@ -70,6 +70,32 @@ def test_anthropic_hoists_system_and_requires_max_tokens() -> None:
     assert "stream" not in call.payload
 
 
+def test_anthropic_leaves_out_empty_answers_that_it_would_refuse() -> None:
+    request = ChatCompletionRequest.model_validate(
+        {
+            "model": "claude-sonnet",
+            "messages": [
+                {"role": "user", "content": "Hello"},
+                {"role": "assistant", "content": ""},
+                {"role": "user", "content": "Again"},
+                {"role": "assistant", "content": "Sure"},
+                {"role": "user", "content": "Go on"},
+            ],
+        }
+    )
+
+    call = ANTHROPIC.build_call(request, "claude-3-5-haiku-latest")
+
+    assert call.payload["messages"] == [
+        {
+            "role": "user",
+            "content": [{"type": "text", "text": "Hello"}, {"type": "text", "text": "Again"}],
+        },
+        {"role": "assistant", "content": "Sure"},
+        {"role": "user", "content": "Go on"},
+    ]
+
+
 def test_anthropic_stream_call_sets_stream() -> None:
     call = ANTHROPIC.build_stream_call(REQUEST, "claude-3-5-haiku-latest")
     assert call.payload["stream"] is True
