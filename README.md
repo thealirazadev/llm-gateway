@@ -143,7 +143,10 @@ curl -N http://127.0.0.1:8000/v1/chat/completions \
   is forwarded to the client only when it sent `stream_options: {"include_usage": true}`.
 - A stream that ends without provider usage falls back to a conservative local token estimate
   (it errs high, never low) and the audit row is flagged `tokens_estimated`.
-- An upstream failure before the first byte is an ordinary JSON error. After the first byte the
+- An upstream failure before the first byte is an ordinary JSON error, and fails over like any
+  other attempt. That includes a stream accepted with 200 that fails, ends or stalls before its
+  first event (an Anthropic `overloaded_error` event, say): the gateway waits for that first
+  event before it sends the client anything. After the first byte the
   stream ends with one SSE error event and no `[DONE]`, and the tokens already generated are
   still costed. An upstream that closes the stream before sending a finish reason counts as
   such a failure, so a truncated answer never ends in `[DONE]` or lands in the cache.

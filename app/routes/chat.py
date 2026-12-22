@@ -54,7 +54,7 @@ from app.services.budget import finalizable_request, reserve, settle_request
 from app.services.cost import compute_cost, estimate_prompt_tokens, resolve_price
 from app.services.redaction import Redactor, restore
 from app.services.router import record_attempt, resolve_routes, run_attempts
-from app.services.streaming import stream_completion
+from app.services.streaming import await_first_event, stream_completion
 
 router = APIRouter()
 logger = get_logger(__name__)
@@ -407,7 +407,9 @@ async def chat_completions(
     if body.stream:
 
         async def stream_action(provider, route: ModelRoute):
+            attempt_started = time.perf_counter()
             upstream = await open_stream(provider, body, route.provider_model)
+            opened = await await_first_event(provider, upstream, started, attempt_started)
             return stream_completion(
                 provider,
                 upstream,
@@ -418,6 +420,7 @@ async def chat_completions(
                 started,
                 redactor.placeholders,
                 on_complete=cached.save if cached is not None else None,
+                opened=opened,
             )
 
         try:

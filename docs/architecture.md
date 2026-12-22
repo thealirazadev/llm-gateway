@@ -61,8 +61,10 @@ Admin CLI (lgw): keys / routes / prices / usage, direct DB access, no HTTP
 
 ## Streaming (SSE passthrough with accounting)
 
-- **Failover boundary.** The upstream response status is checked before anything is sent to the
-  client, so pre-first-byte errors fail over exactly like the non-streaming path. Once the first
+- **Failover boundary.** The upstream response status, and then the stream's first event, are
+  checked before anything is sent to the client, so pre-first-byte errors fail over exactly like
+  the non-streaming path: a 200 stream whose first event is an error, or that ends, times out
+  or drops before one, is a failed attempt like a rejected head. Once the first
   translated chunk is written to the client the attempt is committed: a later upstream error
   terminates the stream with a final SSE error event, cost for tokens already generated is
   committed, and the row is marked `failed`. No mid-stream provider switch: it would duplicate
@@ -185,6 +187,7 @@ fabricate values. Only successful, non-cut-off responses are cached; entries exp
 | Provider timeout / connect / 5xx / 429 | Attempt recorded, failover to next route; exhausted -> 502 `upstream_error` (or 429 when all attempts were 429); reservation released. |
 | Provider non-429 4xx | No failover; translated envelope with upstream status; reservation released. Exception: a rejected provider key (401/403, or Gemini's 400 `API_KEY_INVALID`) or a 404 for the route's provider model fails over and is never relayed. |
 | Malformed provider response | Failed attempt (`bad_response`), fails over; body excerpt logged (capped), never returned. |
+| 200 stream that fails, ends or stalls before its first event | Failed attempt (`http_error`, `bad_response`, `timeout` or `connect_error`), fails over; nothing was relayed or costed. |
 | Upstream error mid-stream (after first client byte) | SSE error event, stream closed, observed cost committed, row `failed`, no failover. |
 | Upstream closes the stream before a finish reason | Same as an upstream error mid-stream (attempt `bad_response`): no `[DONE]`, never cached. |
 | Client disconnect mid-stream | Upstream closed, observed/estimated usage committed, row `cut_off`. |

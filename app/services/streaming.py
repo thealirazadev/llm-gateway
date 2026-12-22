@@ -31,6 +31,7 @@ from app.providers.base import (
     UPSTREAM_EXCERPT_CHARS,
     Provider,
     ProviderFailure,
+    StreamEvent,
 )
 from app.schemas import (
     ChatCompletionChunk,
@@ -221,6 +222,82 @@ def _persist(
     )
 
 
+@dataclass
+class OpenedStream:
+    """An upstream stream whose first event has already arrived, so its route is committed."""
+
+    upstream: httpx.Response
+    first: StreamEvent
+    rest: AsyncIterator[StreamEvent]
+    ttfb_ms: int
+
+    async def events(self) -> AsyncIterator[StreamEvent]:
+        yield self.first
+        async for event in self.rest:
+            yield event
+
+
+async def await_first_event(
+    provider: Provider, upstream: httpx.Response, started: float, attempt_started: float
+) -> OpenedStream:
+    """Wait for the first event of an open stream before any byte reaches the client.
+
+    A provider can accept a stream with 200 and then fail it at once (Anthropic sends an
+    overloaded error event, OpenAI an error payload), or stall before sending anything. Until
+    the first event arrives nothing has been relayed, so such a failure is raised as a
+    ProviderFailure and fails over to the next route, like a rejected stream head, instead of
+    ending the client's stream with an error and billing an estimated prompt.
+    """
+    events = provider.translate_stream(upstream.aiter_lines())
+    try:
+        first = await anext(events)
+    except BaseException as exc:
+        await _discard(events, upstream)
+        latency_ms = int((time.perf_counter() - attempt_started) * 1000)
+        if isinstance(exc, ProviderFailure):
+            exc.latency_ms = latency_ms
+            raise
+        if isinstance(exc, StopAsyncIteration):
+            raise ProviderFailure(
+                OUTCOME_BAD_RESPONSE,
+                f"{provider.name} ended the stream before answering.",
+                latency_ms=latency_ms,
+            ) from None
+        if isinstance(exc, httpx.TimeoutException):
+            raise ProviderFailure(
+                OUTCOME_TIMEOUT, f"{provider.name} timed out.", latency_ms=latency_ms
+            ) from exc
+        if isinstance(exc, httpx.HTTPError):
+            raise ProviderFailure(
+                OUTCOME_CONNECT_ERROR, f"Could not reach {provider.name}.", latency_ms=latency_ms
+            ) from exc
+        if isinstance(exc, Exception):
+            logger.warning(
+                "upstream.bad_response",
+                extra={"provider": provider.name, "reason": str(exc)[:UPSTREAM_EXCERPT_CHARS]},
+            )
+            raise ProviderFailure(
+                OUTCOME_BAD_RESPONSE,
+                f"{provider.name} returned a malformed response.",
+                latency_ms=latency_ms,
+            ) from exc
+        raise  # cancelled: the client left, and the upstream is already closed
+    return OpenedStream(upstream, first, events, int((time.perf_counter() - started) * 1000))
+
+
+async def _discard(events: AsyncIterator[StreamEvent], upstream: httpx.Response) -> None:
+    aclose = getattr(events, "aclose", None)
+    try:
+        if aclose is not None:
+            await aclose()
+    except Exception as exc:  # a translator that fails while closing changes nothing here
+        logger.warning("stream.close_failed", extra={"reason": str(exc)})
+    try:
+        await upstream.aclose()
+    except (httpx.HTTPError, RuntimeError) as exc:
+        logger.warning("stream.close_failed", extra={"reason": str(exc)})
+
+
 def stream_completion(
     provider: Provider,
     upstream: httpx.Response,
@@ -231,9 +308,15 @@ def stream_completion(
     started: float,
     placeholders: Mapping[str, str] | None = None,
     on_complete: Callable[[CachedAnswer], None] | None = None,
+    opened: OpenedStream | None = None,
 ) -> StreamingResponse:
-    """Relay an open upstream stream as OpenAI chunks and account for it exactly once."""
+    """Relay an open upstream stream as OpenAI chunks and account for it exactly once.
+
+    ``opened`` carries a stream whose first event was already read by await_first_event.
+    """
     state = _StreamState()
+    if opened is not None:
+        state.ttfb_ms = opened.ttfb_ms
     buffer = RestorationBuffer(placeholders or {})
     # Each tool call's arguments stream separately, so each gets its own restoration buffer.
     tool_buffers: dict[int, RestorationBuffer] = {}
@@ -282,7 +365,12 @@ def stream_completion(
 
     async def relay() -> AsyncIterator[bytes]:
         try:
-            async for event in provider.translate_stream(upstream.aiter_lines()):
+            events = (
+                opened.events()
+                if opened is not None
+                else provider.translate_stream(upstream.aiter_lines())
+            )
+            async for event in events:
                 if state.ttfb_ms is None:
                     state.ttfb_ms = int((time.perf_counter() - started) * 1000)
                 if event.prompt_tokens is not None:

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Fix: a stream that an upstream accepted with 200 and then failed before its first event (an
+  Anthropic `overloaded_error` event, an OpenAI error payload, an empty body, a read timeout or
+  a dropped connection) now fails over to the next route. The gateway waits for that first event
+  before it relays anything. Before, the client got an SSE error with no failover, and the
+  request was billed an estimated prompt the provider never charged.
 - Fix (security): PII redaction scanned for an email address from every position of a long run
   of letters, digits or dots, which is quadratic. A single authenticated request with one
   256 KB string held the event loop, and so every other request, for minutes. A match now
