@@ -63,7 +63,7 @@ TOTAL                     2254         311     2492452     489441   14.5232
 - `--json` emits a single JSON object (never NDJSON) with the same fields in snake_case, ISO-8601
   UTC timestamps, and costs as strings to avoid float drift in consumers.
 - Empty results print an explicit line ("no usage recorded for 2026-07"), not an empty table.
-- Errors print `error: <message>` to stderr, no traceback (tracebacks only with `LGW_DEBUG=1`).
+- Errors print `error: <message>` to stderr, with no traceback.
 
 ## Exit codes
 
