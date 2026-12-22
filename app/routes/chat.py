@@ -89,6 +89,43 @@ async def _parse_request(request: Request) -> ChatCompletionRequest:
     return body
 
 
+def _redact_arguments(arguments: str, redactor: Redactor) -> str:
+    """Redact the values inside a tool call's JSON arguments, keeping them valid JSON.
+
+    Redacting the raw text replaced a bare number that looks like a card (a 13-digit
+    millisecond timestamp passes Luhn one time in ten) with an unquoted placeholder, and the
+    Anthropic and Gemini adapters, which parse the arguments, then failed the request. A
+    number that redacts becomes its placeholder as a string. Text that was left untouched is
+    sent exactly as the client wrote it.
+    """
+    try:
+        parsed = json.loads(arguments or "{}")
+    except ValueError:
+        return redactor.redact(arguments)  # unreachable: validate_supported refused it
+    changed = False
+
+    def walk(value: Any) -> Any:
+        nonlocal changed
+        if isinstance(value, str):
+            redacted = redactor.redact(value)
+        elif isinstance(value, int | float) and not isinstance(value, bool):
+            text = json.dumps(value)
+            redacted = redactor.redact(text)
+            if redacted == text:
+                return value
+        elif isinstance(value, list):
+            return [walk(item) for item in value]
+        elif isinstance(value, dict):
+            return {walk(key): walk(item) for key, item in value.items()}
+        else:
+            return value
+        changed = changed or redacted != value
+        return redacted
+
+    result = walk(parsed)
+    return json.dumps(result, ensure_ascii=False) if changed else arguments
+
+
 def _redact(body: ChatCompletionRequest) -> tuple[ChatCompletionRequest, Redactor]:
     """Redact every message before anything else sees the prompt; the map stays in memory."""
     redactor = Redactor()
@@ -98,13 +135,13 @@ def _redact(body: ChatCompletionRequest) -> tuple[ChatCompletionRequest, Redacto
         if isinstance(message.content, str):
             update["content"] = redactor.redact(message.content)
         if message.tool_calls:
-            # Arguments are JSON text, and no placeholder contains a quote or a backslash,
-            # so redacting the raw string keeps it valid JSON.
             update["tool_calls"] = [
                 call.model_copy(
                     update={
                         "function": call.function.model_copy(
-                            update={"arguments": redactor.redact(call.function.arguments)}
+                            update={
+                                "arguments": _redact_arguments(call.function.arguments, redactor)
+                            }
                         )
                     }
                 )

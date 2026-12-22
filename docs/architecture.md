@@ -151,6 +151,9 @@ lack a price row: an un-costable request cannot occur at runtime.
   accepted only when Luhn-valid, which removes most false positives such as order ids).
 - **Placeholders** are `<pii_email_N>`, `<pii_phone_N>`, `<pii_card_N>`, numbered by first
   appearance; identical values reuse their placeholder so the model sees referential consistency.
+- **Tool call arguments** are redacted value by value inside their JSON, so they stay valid
+  JSON: a bare number that redacts (a card-shaped number) becomes its placeholder as a string.
+  Arguments with nothing to redact are sent exactly as written.
 - **The map never leaves the process**: not persisted, not logged, dropped at request end.
   Redaction runs before budget estimation, embedding, and any upstream call, so raw PII never
   leaves the gateway in any form.

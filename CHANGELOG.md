@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Fix: tool call arguments are redacted value by value inside their JSON. Redacting the raw
+  text turned a bare number that passes the card check (a 13-digit millisecond timestamp does
+  one time in ten) into an unquoted placeholder, so the arguments were no longer JSON: an
+  Anthropic or Gemini route failed the request with a 500, and OpenAI got broken arguments.
+  Such a number is now sent as its placeholder in a string.
 - Perf: the semantic cache scan reads only the candidates' ids and vectors, and scores them off
   the database thread. Scoring the default 512 candidates takes tens of milliseconds, and on
   the single database thread it held up every other request's audit and budget writes.

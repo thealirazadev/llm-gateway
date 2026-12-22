@@ -174,3 +174,61 @@ async def test_streamed_tool_call_arguments_are_restored_across_fragments(
             finish = choice["finish_reason"] or finish
     assert json.loads(arguments) == {"to": "ali@example.com"}
     assert finish == "tool_calls"
+
+
+ANTHROPIC_REPLY = {
+    "id": "msg_1",
+    "type": "message",
+    "role": "assistant",
+    "model": "claude-3-5-haiku-latest",
+    "content": [{"type": "text", "text": "Done."}],
+    "stop_reason": "end_turn",
+    "usage": {"input_tokens": 20, "output_tokens": 2},
+}
+
+
+@pytest.mark.parametrize("provider", ["anthropic", "openai"])
+async def test_redacted_tool_arguments_stay_valid_json(
+    client: httpx.AsyncClient, api_key: str, seed_route, seed_price, upstream, provider: str
+) -> None:
+    # 1734567890127 is a millisecond timestamp that happens to pass the Luhn check, so it is
+    # redacted as a card. As a bare JSON number it must become a quoted placeholder, or the
+    # arguments stop being JSON (and the Anthropic adapter, which parses them, fails).
+    seed_route(provider=provider, provider_model="upstream-model")
+    seed_price(provider=provider, provider_model="upstream-model")
+    arguments = '{"since": 1734567890127, "note": "mail ali@example.com", "limit": 5}'
+    call = {"id": "call_1", "type": "function", "function": {"name": "f", "arguments": arguments}}
+    request = {
+        "model": "gpt-4.1-mini",
+        "messages": [
+            {"role": "user", "content": "go"},
+            {"role": "assistant", "content": None, "tool_calls": [call]},
+            {"role": "tool", "tool_call_id": "call_1", "content": "ok"},
+        ],
+    }
+    seen: dict = {}
+
+    def handler(upstream_request: httpx.Request) -> httpx.Response:
+        seen.update(json.loads(upstream_request.content))
+        reply = ANTHROPIC_REPLY if provider == "anthropic" else tool_call_response("{}")
+        return httpx.Response(200, json=reply)
+
+    upstream(handler)
+
+    response = await client.post("/v1/chat/completions", headers=auth(api_key), json=request)
+
+    assert response.status_code == 200
+    if provider == "anthropic":
+        sent = seen["messages"][1]["content"][0]["input"]
+    else:
+        sent = json.loads(seen["messages"][1]["tool_calls"][0]["function"]["arguments"])
+    assert sent == {"since": "<pii_card_1>", "note": "mail <pii_email_1>", "limit": 5}
+
+
+def test_tool_arguments_with_nothing_to_redact_are_sent_as_written() -> None:
+    from app.routes.chat import _redact_arguments
+    from app.services.redaction import Redactor
+
+    arguments = '{ "city" :  "Lahore",\n "days": [1, 2.5, true, null] }'
+    assert _redact_arguments(arguments, Redactor()) == arguments
+    assert _redact_arguments("", Redactor()) == ""
