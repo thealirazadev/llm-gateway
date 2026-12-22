@@ -125,3 +125,42 @@ async def test_a_lone_route_that_fails_before_its_first_event_is_a_json_error_co
     assert row.status == "failed"
     assert Decimal(row.cost_usd) == Decimal("0")
     assert attempt.outcome == "http_error"
+
+
+async def test_a_prompt_gemini_blocks_while_streaming_fails_over_like_the_unstreamed_call(
+    client: httpx.AsyncClient, api_key: str, seed_route, seed_price, upstream
+) -> None:
+    # Gemini answers a blocked prompt with 200 and one chunk holding promptFeedback and usage
+    # but no candidates. Unstreamed, that is a malformed response and fails over; streamed, it
+    # must too, rather than commit the stream to a route with no answer.
+    seed_route(model="chat", provider="gemini", provider_model="gemini-flash", position=1)
+    seed_route(model="chat", provider_model="backup", position=2)
+    seed_price(provider="gemini", provider_model="gemini-flash")
+    seed_price(provider_model="backup", input_usd="0.40", output_usd="1.60")
+    blocked = json.dumps(
+        {
+            "promptFeedback": {"blockReason": "SAFETY"},
+            "usageMetadata": {"promptTokenCount": 9, "totalTokenCount": 9},
+        }
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        headers = {"content-type": "text/event-stream"}
+        if "generativelanguage" in request.url.host:
+            return httpx.Response(200, content=sse(blocked), headers=headers)
+        return httpx.Response(200, content=sse(*BACKUP_STREAM), headers=headers)
+
+    upstream(handler)
+
+    response = await client.post("/v1/chat/completions", headers=auth(api_key), json=BODY)
+
+    assert response.status_code == 200
+    assert sse_payloads(response.text)[-1] == "[DONE]"
+    with session_scope() as session:
+        row = session.scalar(select(RequestRow))
+        attempts = list(session.scalars(select(Attempt).order_by(Attempt.id)))
+    assert [(a.provider, a.outcome) for a in attempts] == [
+        ("gemini", "bad_response"),
+        ("openai", "ok"),
+    ]
+    assert row.provider_model == "backup"

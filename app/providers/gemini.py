@@ -289,10 +289,14 @@ class GeminiProvider(Provider):
                     str(error.get("message") or "gemini failed mid-stream."),
                 )
             usage = payload.get("usageMetadata") or {}
-            if not role_sent:
+            candidates = payload.get("candidates") or []
+            if candidates and not role_sent:
+                # Only once there is an answer: a prompt Gemini blocks comes back as a chunk
+                # with promptFeedback and no candidates, and an opening role sent for it would
+                # commit the stream to a route that has nothing to say.
                 role_sent = True
                 yield StreamEvent(role="assistant")
-            for candidate in payload.get("candidates") or []:
+            for candidate in candidates:
                 text = _text_of(candidate)
                 finish = candidate.get("finishReason")
                 if text:

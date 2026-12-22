@@ -227,20 +227,27 @@ class OpenedStream:
     """An upstream stream whose first event has already arrived, so its route is committed."""
 
     upstream: httpx.Response
-    first: StreamEvent
+    # Usage-only events that came first, then the first event the client will see.
+    head: list[StreamEvent]
     rest: AsyncIterator[StreamEvent]
     ttfb_ms: int
 
     async def events(self) -> AsyncIterator[StreamEvent]:
-        yield self.first
+        for event in self.head:
+            yield event
         async for event in self.rest:
             yield event
+
+
+def _visible(event: StreamEvent) -> bool:
+    """Whether the relay writes anything to the client for this event."""
+    return bool(event.role or event.content or event.tool_calls or event.finish_reason is not None)
 
 
 async def await_first_event(
     provider: Provider, upstream: httpx.Response, started: float, attempt_started: float
 ) -> OpenedStream:
-    """Wait for the first event of an open stream before any byte reaches the client.
+    """Wait for the first visible event of an open stream before any byte reaches the client.
 
     A provider can accept a stream with 200 and then fail it at once (Anthropic sends an
     overloaded error event, OpenAI an error payload), or stall before sending anything. Until
@@ -249,8 +256,12 @@ async def await_first_event(
     ending the client's stream with an error and billing an estimated prompt.
     """
     events = provider.translate_stream(upstream.aiter_lines())
+    head: list[StreamEvent] = []
     try:
-        first = await anext(events)
+        # Usage can arrive ahead of any output (Gemini reports it on a blocked prompt, which
+        # has no answer), so the route is committed by the first event the client would see.
+        while not head or not _visible(head[-1]):
+            head.append(await anext(events))
     except BaseException as exc:
         await _discard(events, upstream)
         latency_ms = int((time.perf_counter() - attempt_started) * 1000)
@@ -282,7 +293,7 @@ async def await_first_event(
                 latency_ms=latency_ms,
             ) from exc
         raise  # cancelled: the client left, and the upstream is already closed
-    return OpenedStream(upstream, first, events, int((time.perf_counter() - started) * 1000))
+    return OpenedStream(upstream, head, events, int((time.perf_counter() - started) * 1000))
 
 
 async def _discard(events: AsyncIterator[StreamEvent], upstream: httpx.Response) -> None:

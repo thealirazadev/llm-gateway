@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Fix: a prompt Gemini blocks while streaming (a 200 chunk with `promptFeedback` and usage but
+  no candidates) fails over, as the same request unstreamed already did. The opening role delta
+  was sent for it, which committed the stream to Gemini and ended it with an error. A route is
+  now committed by the first event the client would see, not by usage reported ahead of it.
 - Fix: a 200 response with a null where an object belongs (`"message": null` in a choice, say)
   is a malformed response that fails over. It raised an unhandled error: the client got a 500
   and the request row stayed `in_flight` until the sweeper closed it.
