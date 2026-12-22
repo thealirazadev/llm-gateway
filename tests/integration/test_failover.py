@@ -30,20 +30,32 @@ def primary_fails_with(failure):
         if json.loads(request.content)["model"] == "primary":
             if isinstance(failure, int):
                 return httpx.Response(failure, json={"error": {"message": "upstream says no"}})
-            raise failure(request)
+            return failure(request)
         return httpx.Response(200, json=openai_response())
 
     return handler
 
 
-def connect_timeout(request: httpx.Request) -> None:
+def connect_timeout(request: httpx.Request) -> httpx.Response:
     raise httpx.ConnectTimeout("timed out", request=request)
+
+
+def no_choices(request: httpx.Request) -> httpx.Response:
+    return httpx.Response(200, json={"id": "x", "choices": [], "usage": {}})
 
 
 @pytest.mark.parametrize(
     "failure",
-    [500, 429, 401, 403, 404, connect_timeout],
-    ids=["5xx", "429", "bad-provider-key", "forbidden", "retired-model", "timeout"],
+    [500, 429, 401, 403, 404, connect_timeout, no_choices],
+    ids=[
+        "5xx",
+        "429",
+        "bad-provider-key",
+        "forbidden",
+        "retired-model",
+        "timeout",
+        "malformed-200",
+    ],
 )
 async def test_retryable_failure_fails_over_and_bills_only_the_answering_route(
     client: httpx.AsyncClient, api_key: str, two_routes, upstream, failure
