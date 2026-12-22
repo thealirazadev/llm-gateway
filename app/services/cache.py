@@ -16,7 +16,7 @@ from typing import Any
 
 import httpx
 from sqlalchemy import delete, select, update
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, load_only
 
 from app.config import GEMINI_BASE_URL, OPENAI_BASE_URL, get_settings
 from app.logging import get_logger
@@ -133,37 +133,51 @@ def _usable(entry: CacheEntry, placeholders: dict[str, str]) -> bool:
     return all(found in placeholders for found in _PLACEHOLDER.findall(content))
 
 
-def lookup(
-    session: Session,
-    key_id: int,
-    body: ChatCompletionRequest,
-    digest: str,
-    context: str,
-    embedding: list[float] | None,
-    placeholders: dict[str, str],
-    now: datetime,
-) -> CachedAnswer | None:
-    scope = (CacheEntry.key_id == key_id, CacheEntry.model == body.model)
-    entry = session.scalar(
+def exact_entry(
+    session: Session, key_id: int, body: ChatCompletionRequest, digest: str, now: datetime
+) -> CacheEntry | None:
+    return session.scalar(
         select(CacheEntry).where(
-            *scope, CacheEntry.prompt_hash == digest, CacheEntry.expires_at > now
+            CacheEntry.key_id == key_id,
+            CacheEntry.model == body.model,
+            CacheEntry.prompt_hash == digest,
+            CacheEntry.expires_at > now,
         )
     )
-    if entry is None and embedding is not None:
-        settings = get_settings()
-        candidates = session.scalars(
+
+
+def semantic_candidates(
+    session: Session, key_id: int, body: ChatCompletionRequest, context: str, now: datetime
+) -> list[CacheEntry]:
+    """The newest live entries a paraphrase may match, with only their id and vector loaded."""
+    return list(
+        session.scalars(
             select(CacheEntry)
+            .options(load_only(CacheEntry.id, CacheEntry.embedding))
             .where(
-                *scope,
+                CacheEntry.key_id == key_id,
+                CacheEntry.model == body.model,
                 CacheEntry.context_hash == context,
                 CacheEntry.embedding.is_not(None),
                 CacheEntry.expires_at > now,
             )
             .order_by(CacheEntry.created_at.desc())
-            .limit(settings.lgw_cache_scan_limit)
+            .limit(get_settings().lgw_cache_scan_limit)
         )
-        entry = _nearest(embedding, candidates, settings.lgw_cache_similarity_threshold)
-    if entry is None or not _usable(entry, placeholders):
+    )
+
+
+def nearest(embedding: list[float], candidates: Iterable[CacheEntry]) -> CacheEntry | None:
+    """The best candidate at or above the configured threshold. Pure CPU, no database."""
+    return _nearest(embedding, candidates, get_settings().lgw_cache_similarity_threshold)
+
+
+def take(
+    session: Session, entry_id: int, placeholders: dict[str, str], now: datetime
+) -> CachedAnswer | None:
+    """Serve one entry if it is still live and only names placeholders this request has."""
+    entry = session.get(CacheEntry, entry_id)
+    if entry is None or entry.expires_at <= now or not _usable(entry, placeholders):
         return None
     session.execute(
         update(CacheEntry)

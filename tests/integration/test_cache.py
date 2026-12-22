@@ -1,4 +1,5 @@
 import json
+import threading
 from datetime import timedelta
 
 import httpx
@@ -125,6 +126,35 @@ async def test_a_paraphrase_hits_semantically_and_an_unrelated_prompt_misses(
     assert unrelated.headers["X-LGW-Cache"] == "miss"
     chat_calls = [c for c in counting_upstream if "messages" in c]
     assert len(chat_calls) == 2
+
+
+async def test_the_similarity_scan_runs_off_the_database_thread(
+    client: httpx.AsyncClient, counting_upstream, monkeypatch
+) -> None:
+    # The database has one worker thread; tens of milliseconds of scoring there would hold up
+    # every other request's audit and budget writes.
+    monkeypatch.setenv("LGW_EMBEDDING_PROVIDER", "openai")
+    monkeypatch.setenv("LGW_EMBEDDING_MODEL", "text-embedding-3-small")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    get_settings.cache_clear()
+    threads: list[str] = []
+    real_nearest = cache._nearest
+
+    def recording_nearest(*args, **kwargs):
+        threads.append(threading.current_thread().name)
+        return real_nearest(*args, **kwargs)
+
+    monkeypatch.setattr(cache, "_nearest", recording_nearest)
+    key = make_key()
+    await client.post("/v1/chat/completions", headers=auth(key), json=body())
+    paraphrase = await client.post(
+        "/v1/chat/completions", headers=auth(key), json=body("How long do refunds take?")
+    )
+    get_settings.cache_clear()
+
+    assert paraphrase.headers["X-LGW-Cache"] == "hit"
+    assert threads
+    assert not any(name.startswith("lgw-db") for name in threads)
 
 
 async def test_a_cached_answer_naming_an_unknown_placeholder_is_a_miss(

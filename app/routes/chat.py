@@ -1,5 +1,6 @@
 """Chat completions: authenticate, route, call upstream, cost, audit. Streamed or not."""
 
+import asyncio
 import json
 import time
 from datetime import timedelta
@@ -25,7 +26,7 @@ from app.errors import (
     server_error,
 )
 from app.logging import get_logger
-from app.models import ModelRoute, VirtualKey, utcnow
+from app.models import CacheEntry, ModelRoute, VirtualKey, utcnow
 from app.models import Request as RequestRow
 from app.providers.base import (
     OUTCOME_OK,
@@ -269,26 +270,34 @@ class _CacheContext:
         self.context = cache.context_hash(body)
         self.embedding: list[float] | None = None
 
-    def _lookup(self, placeholders: dict[str, str]) -> cache.CachedAnswer | None:
+    def _exact(self, placeholders: dict[str, str]) -> cache.CachedAnswer | None:
+        now = utcnow()
         with session_scope() as session:
-            return cache.lookup(
-                session,
-                self.key_id,
-                self.body,
-                self.digest,
-                self.context,
-                self.embedding,
-                placeholders,
-                utcnow(),
+            entry = cache.exact_entry(session, self.key_id, self.body, self.digest, now)
+            return None if entry is None else cache.take(session, entry.id, placeholders, now)
+
+    def _candidates(self) -> list[CacheEntry]:
+        with session_scope() as session:
+            return cache.semantic_candidates(
+                session, self.key_id, self.body, self.context, utcnow()
             )
 
+    def _take(self, entry_id: int, placeholders: dict[str, str]) -> cache.CachedAnswer | None:
+        with session_scope() as session:
+            return cache.take(session, entry_id, placeholders, utcnow())
+
     async def find(self, placeholders: dict[str, str]) -> cache.CachedAnswer | None:
-        hit = await run_db(self._lookup, placeholders)
-        if hit is None:
-            self.embedding = await cache.embed(get_client(), prompt_text(self.body))
-            if self.embedding is not None:
-                hit = await run_db(self._lookup, placeholders)
-        return hit
+        hit = await run_db(self._exact, placeholders)
+        if hit is not None:
+            return hit
+        self.embedding = await cache.embed(get_client(), prompt_text(self.body))
+        if self.embedding is None:
+            return None
+        candidates = await run_db(self._candidates)
+        # Scoring hundreds of vectors is tens of milliseconds of CPU. On the single database
+        # thread it would hold up every other request's database work, so it runs elsewhere.
+        best = await asyncio.to_thread(cache.nearest, self.embedding, candidates)
+        return None if best is None else await run_db(self._take, best.id, placeholders)
 
     def save(self, answer: cache.CachedAnswer) -> None:
         try:

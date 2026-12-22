@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Perf: the semantic cache scan reads only the candidates' ids and vectors, and scores them off
+  the database thread. Scoring the default 512 candidates takes tens of milliseconds, and on
+  the single database thread it held up every other request's audit and budget writes.
 - Fix (privacy): database errors no longer carry the values bound to the failed statement. They
   are logged as text, so a failed cache write (a locked database, say) wrote the cached answer
   into the log, which the logging rules forbid.
